@@ -55,16 +55,17 @@ end
 ---@param filter { filetype: string | string[] }?: (optional) Used to filter the list of server names.
 ---@return string[] list of names of supported servers
 function M.get_supported_servers(filter)
-  -- force synchronous mode, see: |mason-registry.refresh()|
   pcall(function()
-    require("mason-registry").refresh()
-    require("mason-registry").get_all_packages()
+    local registry = require "mason-registry"
+    if #registry.get_all_package_names() == 0 then
+      registry.refresh()
+    end
   end)
 
-  local _, supported_servers = pcall(function()
+  local ok, supported_servers = pcall(function()
     return require("mason-lspconfig").get_available_servers(filter)
   end)
-  return supported_servers or {}
+  return ok and supported_servers or {}
 end
 
 ---Get all supported filetypes by nvim-lsp-installer
@@ -115,7 +116,9 @@ function M.setup_document_highlight(client, bufnr)
 end
 
 function M.setup_document_symbols(client, bufnr)
-  vim.g.navic_silence = false -- can be set to true to suppress error
+  if vim.g.navic_silence == nil then
+    vim.g.navic_silence = false -- can be set to true to suppress error
+  end
   local symbols_supported = client:supports_method "textDocument/documentSymbol"
   if not symbols_supported then
     Log:debug("skipping setup for document_symbols, method not supported by " .. client.name)
@@ -161,18 +164,15 @@ end
 ---@return boolean if client matches
 function M.format_filter(client)
   local filetype = vim.bo.filetype
-  local n = require "null-ls"
-  local s = require "null-ls.sources"
-  local method = n.methods.FORMATTING
-  local available_formatters = s.get_available(filetype, method)
-
-  if #available_formatters > 0 then
-    return client.name == "null-ls"
-  elseif client:supports_method "textDocument/formatting" then
-    return true
-  else
-    return false
+  local ok, n = pcall(require, "null-ls")
+  if ok then
+    local s = require "null-ls.sources"
+    local available_formatters = s.get_available(filetype, n.methods.FORMATTING)
+    if #available_formatters > 0 then
+      return client.name == "null-ls"
+    end
   end
+  return client:supports_method "textDocument/formatting"
 end
 
 ---Simple wrapper for vim.lsp.buf.format() to provide defaults

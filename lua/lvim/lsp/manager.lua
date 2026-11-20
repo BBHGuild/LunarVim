@@ -72,7 +72,7 @@ local function client_is_configured(server_name, ft)
 end
 
 local function launch_server(server_name, config)
-  pcall(function()
+  local ok, err = pcall(function()
     local command = config.cmd
       or (function()
         local default_config = require("lspconfig.server_configurations." .. server_name).default_config
@@ -86,50 +86,61 @@ local function launch_server(server_name, config)
     require("lspconfig")[server_name].setup(config)
     buf_try_add(server_name)
   end)
+  if not ok then
+    Log:error(fmt("Failed to launch LSP server [%s]: %s", server_name, err))
+  end
 end
 
 ---Setup a language server by providing a name
 ---@param server_name string name of the language server
 ---@param user_config table? when available it will take predence over any default configurations
 function M.setup(server_name, user_config)
-  vim.validate("name", server_name, "string")
+  if vim.fn.has "nvim-0.11" == 1 then
+    vim.validate("name", server_name, "string")
+  else
+    vim.validate { name = { server_name, "string" } }
+  end
   user_config = user_config or {}
 
   if lvim_lsp_utils.is_client_active(server_name) or client_is_configured(server_name) then
     return
   end
 
-  local server_mapping = require "mason-lspconfig.mappings.server"
-  local registry = require "mason-registry"
+  local mapping_ok, server_mapping = pcall(require, "mason-lspconfig.mappings.server")
+  local registry_ok, registry = pcall(require, "mason-registry")
 
-  local pkg_name = server_mapping.lspconfig_to_package[server_name]
-  if not pkg_name then
+  local pkg_name = mapping_ok and server_mapping.lspconfig_to_package[server_name]
+  if not pkg_name or not registry_ok then
     local config = resolve_config(server_name, user_config)
     launch_server(server_name, config)
     return
   end
 
   local should_auto_install = function(name)
-    local installer_settings = lvim.lsp.installer.setup
-    return installer_settings.automatic_installation
-      and not vim.tbl_contains(installer_settings.automatic_installation.exclude, name)
+    local auto_install = lvim.lsp.installer.setup.automatic_installation
+    if type(auto_install) == "table" then
+      return not vim.tbl_contains(auto_install.exclude or {}, name)
+    end
+    return auto_install == true
   end
 
   if not registry.is_installed(pkg_name) then
     if should_auto_install(server_name) then
-      Log:debug "Automatic server installation detected"
-      vim.notify_once(string.format("Installation in progress for [%s]", server_name), vim.log.levels.INFO)
       local pkg = registry.get_package(pkg_name)
-      pkg:install():once("closed", function()
-        if pkg:is_installed() then
-          vim.schedule(function()
-            vim.notify_once(string.format("Installation complete for [%s]", server_name), vim.log.levels.INFO)
-            -- mason config is only available once the server has been installed
-            local config = resolve_config(server_name, resolve_mason_config(server_name), user_config)
-            launch_server(server_name, config)
-          end)
-        end
-      end)
+      if not (pkg.is_installing and pkg:is_installing()) then
+        Log:debug "Automatic server installation detected"
+        vim.notify_once(string.format("Installation in progress for [%s]", server_name), vim.log.levels.INFO)
+        pkg:install():once("closed", function()
+          if pkg:is_installed() then
+            vim.schedule(function()
+              vim.notify_once(string.format("Installation complete for [%s]", server_name), vim.log.levels.INFO)
+              -- mason config is only available once the server has been installed
+              local config = resolve_config(server_name, resolve_mason_config(server_name), user_config)
+              launch_server(server_name, config)
+            end)
+          end
+        end)
+      end
     else
       Log:debug(server_name .. " is not managed by the automatic installer")
     end

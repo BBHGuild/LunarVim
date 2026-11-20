@@ -6,7 +6,9 @@ local function find_root_dir()
   local util = require "lspconfig/util"
   local lsp_utils = require "lvim.lsp.utils"
 
-  local ts_client = lsp_utils.is_client_active "typescript"
+  local ts_client = lsp_utils.is_client_active "ts_ls"
+    or lsp_utils.is_client_active "tsserver"
+    or lsp_utils.is_client_active "vtsls"
   if ts_client then
     return ts_client.config.root_dir
   end
@@ -69,12 +71,12 @@ function M.register_sources(configs, method)
 
   for _, config in ipairs(configs) do
     local cmd = config.exe or config.command
-    local name = config.name or cmd:gsub("-", "_")
+    local name = config.name or (cmd and cmd:gsub("-", "_"))
     local type = method == null_ls.methods.CODE_ACTION and "code_actions" or null_ls.methods[method]:lower()
-    local source = type and null_ls.builtins[type][name]
-    Log:debug(string.format("Received request to register [%s] as a %s source", name, type))
+    local source = name and type and null_ls.builtins[type][name]
+    Log:debug(string.format("Received request to register [%s] as a %s source", tostring(name), tostring(type)))
     if not source then
-      Log:error("Not a valid source: " .. name)
+      Log:error("Not a valid source: " .. tostring(name))
     elseif is_registered { name = source.name or name, method = method } then
       Log:trace(string.format("Skipping registering [%s] more than once", name))
     else

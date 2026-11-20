@@ -64,21 +64,7 @@ M.load_default_options = function()
   end
 
   local default_diagnostic_config = {
-    signs = {
-      active = true,
-      text = {
-        [vim.diagnostic.severity.ERROR] = lvim.icons.diagnostics.Error,
-        [vim.diagnostic.severity.WARN] = lvim.icons.diagnostics.Warning,
-        [vim.diagnostic.severity.HINT] = lvim.icons.diagnostics.Hint,
-        [vim.diagnostic.severity.INFO] = lvim.icons.diagnostics.Information,
-      },
-      values = {
-        { name = "DiagnosticSignError", text = lvim.icons.diagnostics.Error },
-        { name = "DiagnosticSignWarn", text = lvim.icons.diagnostics.Warning },
-        { name = "DiagnosticSignHint", text = lvim.icons.diagnostics.Hint },
-        { name = "DiagnosticSignInfo", text = lvim.icons.diagnostics.Information },
-      },
-    },
+    signs = true,
     virtual_text = true,
     update_in_insert = false,
     underline = true,
@@ -87,7 +73,7 @@ M.load_default_options = function()
       focusable = true,
       style = "minimal",
       border = "rounded",
-      source = "always",
+      source = true,
       header = "",
       prefix = "",
     },

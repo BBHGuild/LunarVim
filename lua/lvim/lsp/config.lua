@@ -91,8 +91,6 @@ local join_paths = require("lvim.utils").join_paths
 
 return {
   templates_dir = join_paths(get_runtime_dir(), "site", "after", "ftplugin"),
-  ---@deprecated use vim.diagnostic.config({ ... }) instead
-  diagnostics = {},
   document_highlight = false,
   code_lens_refresh = true,
   on_attach_callback = nil,
@@ -105,18 +103,36 @@ return {
   },
   buffer_mappings = {
     normal_mode = {
-      ["K"] = { "<cmd>lua vim.lsp.buf.hover()<cr>", "Show hover" },
+      ["K"] = {
+        function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.lsp.buf.hover { border = "rounded" }
+          else
+            vim.lsp.buf.hover()
+          end
+        end,
+        "Show hover",
+      },
       ["gd"] = { "<cmd>lua vim.lsp.buf.definition()<cr>", "Goto definition" },
       ["gD"] = { "<cmd>lua vim.lsp.buf.declaration()<cr>", "Goto Declaration" },
       ["gr"] = { "<cmd>lua vim.lsp.buf.references()<cr>", "Goto references" },
       ["gI"] = { "<cmd>lua vim.lsp.buf.implementation()<cr>", "Goto Implementation" },
-      ["gs"] = { "<cmd>lua vim.lsp.buf.signature_help()<cr>", "show signature help" },
+      ["gs"] = {
+        function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.lsp.buf.signature_help { border = "rounded" }
+          else
+            vim.lsp.buf.signature_help()
+          end
+        end,
+        "Show signature help",
+      },
       ["gl"] = {
         function()
           local float = vim.diagnostic.config().float
 
           if float then
-            local config = type(float) == "table" and float or {}
+            local config = type(float) == "table" and vim.deepcopy(float) or {}
             config.scope = "line"
 
             vim.diagnostic.open_float(config)
@@ -134,7 +150,7 @@ return {
     --- use gq for formatting
     formatexpr = "v:lua.vim.lsp.formatexpr(#{timeout_ms:500})",
   },
-  ---@usage list of settings of nvim-lsp-installer
+  ---@usage list of settings of mason-lspconfig
   installer = {
     setup = {
       ensure_installed = {},
@@ -158,8 +174,4 @@ return {
     },
     config = {},
   },
-  ---@deprecated use lvim.lsp.automatic_configuration.skipped_servers instead
-  override = {},
-  ---@deprecated use lvim.lsp.installer.setup.automatic_installation instead
-  automatic_servers_installation = nil,
 }

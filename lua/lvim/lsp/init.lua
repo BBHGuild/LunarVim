@@ -53,6 +53,7 @@ function M.common_on_exit(_, _)
 end
 
 function M.common_on_init(client, bufnr)
+  require("lvim.compat").wrap_lsp_client(client)
   if lvim.lsp.on_init_callback then
     lvim.lsp.on_init_callback(client, bufnr)
     Log:debug "Called lsp.on_init_callback"
@@ -61,20 +62,7 @@ function M.common_on_init(client, bufnr)
 end
 
 function M.common_on_attach(client, bufnr)
-  if client and not client._lvim_wrapped then
-    client._lvim_wrapped = true
-    for _, method in ipairs { "request", "notify", "cancel_request", "stop", "is_stopped", "supports_method" } do
-      local orig = client[method]
-      if type(orig) == "function" then
-        client[method] = function(arg1, ...)
-          if arg1 == client then
-            return orig(arg1, ...)
-          end
-          return orig(client, arg1, ...)
-        end
-      end
-    end
-  end
+  require("lvim.compat").wrap_lsp_client(client)
   if lvim.lsp.on_attach_callback then
     lvim.lsp.on_attach_callback(client, bufnr)
     Log:debug "Called lsp.on_attach_callback"
@@ -109,29 +97,27 @@ function M.setup()
   end
 
   if lvim.use_icons then
-    local severity_map = {
-      DiagnosticSignError = vim.diagnostic.severity.ERROR,
-      DiagnosticSignWarn = vim.diagnostic.severity.WARN,
-      DiagnosticSignHint = vim.diagnostic.severity.HINT,
-      DiagnosticSignInfo = vim.diagnostic.severity.INFO,
-    }
-    local signs_text = {}
-    local signs_texthl = {}
-    local signs_numhl = {}
-    for _, sign in ipairs(vim.tbl_get(vim.diagnostic.config(), "signs", "values") or {}) do
-      local sev = severity_map[sign.name]
-      if sev then
-        signs_text[sev] = sign.text
-        signs_texthl[sev] = sign.name
-        signs_numhl[sev] = sign.name
-      end
-    end
-    if not vim.tbl_isempty(signs_text) then
-      local current_signs = vim.tbl_get(vim.diagnostic.config(), "signs")
+    local current_signs = vim.tbl_get(vim.diagnostic.config(), "signs")
+    if current_signs ~= false then
       local signs_cfg = type(current_signs) == "table" and vim.deepcopy(current_signs) or {}
-      signs_cfg.text = vim.tbl_extend("keep", signs_cfg.text or {}, signs_text)
-      signs_cfg.texthl = vim.tbl_extend("keep", signs_cfg.texthl or {}, signs_texthl)
-      signs_cfg.numhl = vim.tbl_extend("keep", signs_cfg.numhl or {}, signs_numhl)
+      signs_cfg.text = vim.tbl_extend("keep", signs_cfg.text or {}, {
+        [vim.diagnostic.severity.ERROR] = lvim.icons.diagnostics.Error,
+        [vim.diagnostic.severity.WARN] = lvim.icons.diagnostics.Warning,
+        [vim.diagnostic.severity.HINT] = lvim.icons.diagnostics.Hint,
+        [vim.diagnostic.severity.INFO] = lvim.icons.diagnostics.Information,
+      })
+      signs_cfg.texthl = vim.tbl_extend("keep", signs_cfg.texthl or {}, {
+        [vim.diagnostic.severity.ERROR] = "DiagnosticSignError",
+        [vim.diagnostic.severity.WARN] = "DiagnosticSignWarn",
+        [vim.diagnostic.severity.HINT] = "DiagnosticSignHint",
+        [vim.diagnostic.severity.INFO] = "DiagnosticSignInfo",
+      })
+      signs_cfg.numhl = vim.tbl_extend("keep", signs_cfg.numhl or {}, {
+        [vim.diagnostic.severity.ERROR] = "DiagnosticSignError",
+        [vim.diagnostic.severity.WARN] = "DiagnosticSignWarn",
+        [vim.diagnostic.severity.HINT] = "DiagnosticSignHint",
+        [vim.diagnostic.severity.INFO] = "DiagnosticSignInfo",
+      })
       vim.diagnostic.config { signs = signs_cfg }
     end
   end
@@ -148,46 +134,21 @@ function M.setup()
 
   autocmds.configure_format_on_save()
 
-  local function set_handler_opts_if_not_set(name, handler, opts)
-    if debug.getinfo(vim.lsp.handlers[name], "S").source:find(vim.env.VIMRUNTIME, 1, true) then
-      vim.lsp.handlers[name] = vim.lsp.with(handler, opts)
+  if vim.fn.has "nvim-0.11" ~= 1 then
+    local function set_handler_opts_if_not_set(name, handler, opts)
+      if debug.getinfo(vim.lsp.handlers[name], "S").source:find(vim.env.VIMRUNTIME, 1, true) then
+        vim.lsp.handlers[name] = vim.lsp.with(handler, opts)
+      end
     end
-  end
 
-  set_handler_opts_if_not_set("textDocument/hover", vim.lsp.handlers.hover, { border = "rounded" })
-  set_handler_opts_if_not_set("textDocument/signatureHelp", vim.lsp.handlers.signature_help, { border = "rounded" })
+    set_handler_opts_if_not_set("textDocument/hover", vim.lsp.handlers.hover, { border = "rounded" })
+    set_handler_opts_if_not_set("textDocument/signatureHelp", vim.lsp.handlers.signature_help, { border = "rounded" })
+  end
 
   -- Enable rounded borders in :LspInfo window.
-  require("lspconfig.ui.windows").default_options.border = "rounded"
-
-  -- Neovim 0.10/0.11+ compatibility: ensure position_encoding is supplied for legacy callers
-  if vim.lsp and vim.lsp.util then
-    local util = vim.lsp.util
-    if util.symbols_to_items then
-      local orig_symbols_to_items = util.symbols_to_items
-      util.symbols_to_items = function(symbols, bufnr, position_encoding)
-        if position_encoding == nil then
-          bufnr = bufnr and vim._resolve_bufnr(bufnr) or vim.api.nvim_get_current_buf()
-          local clients = vim.lsp.get_clients { bufnr = bufnr }
-          position_encoding = (clients and clients[1] and clients[1].offset_encoding) or "utf-16"
-        end
-        return orig_symbols_to_items(symbols, bufnr, position_encoding)
-      end
-    end
-
-    if util.make_position_params then
-      local orig_make_position_params = util.make_position_params
-      util.make_position_params = function(window, position_encoding)
-        if position_encoding == nil then
-          local win = window or 0
-          local ok, buf = pcall(vim.api.nvim_win_get_buf, win)
-          local clients = ok and vim.lsp.get_clients { bufnr = buf } or {}
-          position_encoding = (clients and clients[1] and clients[1].offset_encoding) or "utf-16"
-        end
-        return orig_make_position_params(window, position_encoding)
-      end
-    end
-  end
+  pcall(function()
+    require("lspconfig.ui.windows").default_options.border = "rounded"
+  end)
 end
 
 return M

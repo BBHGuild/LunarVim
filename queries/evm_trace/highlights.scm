@@ -1,13 +1,25 @@
 ; ==============================================================================
 ; Tree-sitter Highlights Query for EVM Execution Traces (evm_trace)
-; Pixel-perfect alignment with XY-Zed Theme & trace-lsp Semantic Tokens
+; Neovim Tree-sitter uses last-match-wins precedence: generic fallbacks come first,
+; followed by context-specific overrides.
 ; ==============================================================================
 
-; --- Comments & Tree Guides (Forest Green / #6A9955) ---
+; --- Fallback Identifiers, Hex, Numbers & Strings ---
+(identifier) @variable
+(hex_literal) @property
+(raw_hex) @property
+(number) @number
+(boolean) @boolean
+(string) @string
+(template_value) @string
+(revert_message) @string
+(log_line) @string
+
+; --- Comments & Tree Guides ---
 (comment) @comment
 (tree_guide) @comment
 
-; --- Operators & Arrows (Bright Yellow / Operator) ---
+; --- Operators & Arrows ---
 "::" @operator
 "@" @operator
 (creation_arrow) @operator
@@ -24,7 +36,7 @@
 ":" @punctuation.delimiter
 "," @punctuation.delimiter
 
-; --- Keywords & Control Flow (Purple / #c678dd) ---
+; --- Keywords & Control Flow ---
 (keyword) @keyword
 (header_keyword) @keyword
 (call_type) @keyword
@@ -33,7 +45,7 @@
 (revert_keyword) @keyword
 (bytes_keyword) @keyword
 
-; --- Contracts & Types (Cyan / Teal / #08e7c5) ---
+; --- Contracts & Types ---
 (call_expression
   target: (identifier) @type)
 
@@ -58,9 +70,7 @@
 (status_entry
   (string) @string)
 
-(log_line) @string
-
-; --- Functions & Selectors (Yellow / Gold / #DCDCAA) ---
+; --- Functions & Selectors ---
 (call_expression
   function: (identifier) @function.method)
 
@@ -70,7 +80,7 @@
 (custom_error
   name: (identifier) @function.method)
 
-; --- Addresses & Storage Slots (Light Blue / #9cdcfe / #0550ae) ---
+; --- Addresses & Storage Slots ---
 (call_expression
   target: (hex_literal) @property)
 
@@ -92,7 +102,7 @@
 (data_entry
   value: (hex_literal) @property)
 
-; --- Parameters & Labels (Sky Blue / #7cc6f8 / #0a3069) ---
+; --- Parameters & Labels ---
 (named_argument
   name: (identifier) @variable)
 
@@ -103,7 +113,7 @@
   index: (number) @variable
   value: (hex_literal) @property)
 
-; --- Gas, Amounts, Wei & Numbers (Mint Green / #B4CDA8 / #1a7f37) ---
+; --- Gas, Amounts, Wei & Storage Values ---
 (gas
   amount: (number) @number)
 
@@ -127,16 +137,3 @@
 
 (storage_change
   after: (number) @number)
-
-(number) @number
-(boolean) @boolean
-
-; --- Strings & Revert Messages (Warm Orange / #CD9069) ---
-(string) @string
-(template_value) @string
-(revert_message) @string
-
-; --- Fallback Identifiers & Hex ---
-(raw_hex) @property
-(hex_literal) @property
-(identifier) @variable

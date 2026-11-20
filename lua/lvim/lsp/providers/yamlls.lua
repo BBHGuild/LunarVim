@@ -1,3 +1,5 @@
+local ok, schemastore = pcall(require, "schemastore")
+
 local opts = {
   settings = {
     yaml = {
@@ -5,10 +7,10 @@ local opts = {
       completion = true,
       validate = true,
       schemaStore = {
-        enable = true,
-        url = "https://www.schemastore.org/api/json/catalog.json",
+        enable = not ok,
+        url = ok and "" or "https://www.schemastore.org/api/json/catalog.json",
       },
-      schemas = require("schemastore").yaml.schemas(),
+      schemas = ok and schemastore.yaml.schemas() or {},
     },
   },
 }

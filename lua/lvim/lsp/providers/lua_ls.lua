@@ -1,21 +1,29 @@
-local default_workspace = {
-  library = {
-    vim.fn.expand "$VIMRUNTIME",
-    get_lvim_base_dir(),
-    require("neodev.config").types(),
-    "${3rd}/busted/library",
-    "${3rd}/luassert/library",
-    "${3rd}/luv/library",
-  },
+local library = {
+  vim.fn.expand "$VIMRUNTIME",
+  get_lvim_base_dir(),
+  "${3rd}/busted/library",
+  "${3rd}/luassert/library",
+  "${3rd}/luv/library",
+}
 
+local neodev_ok, neodev_config = pcall(require, "neodev.config")
+if neodev_ok and neodev_config.types then
+  table.insert(library, 3, neodev_config.types())
+end
+
+local default_workspace = {
+  library = library,
   maxPreload = 5000,
   preloadFileSize = 10000,
 }
 
-local add_packages_to_workspace = function(packages, config)
-  -- config.settings.Lua = config.settings.Lua or { workspace = default_workspace }
+local function add_packages_to_workspace(packages, config)
+  local lua_settings = config.settings and config.settings.Lua
+  local workspace = lua_settings and lua_settings.workspace
+  if not workspace or not workspace.library then
+    return
+  end
   local runtimedirs = vim.api.nvim__get_runtime({ "lua" }, true, { is_lua = true })
-  local workspace = config.settings.Lua.workspace
   for _, v in pairs(runtimedirs) do
     for _, pack in ipairs(packages) do
       if v:match(pack) and not vim.tbl_contains(workspace.library, v) then
@@ -25,25 +33,11 @@ local add_packages_to_workspace = function(packages, config)
   end
 end
 
-local lspconfig = require "lspconfig"
-
-local make_on_new_config = function(on_new_config, _)
-  return lspconfig.util.add_hook_before(on_new_config, function(new_config, _)
-    local server_name = new_config.name
-
-    if server_name ~= "lua_ls" then
-      return
-    end
+local opts = {
+  on_new_config = function(new_config, _)
     local plugins = { "plenary.nvim", "telescope.nvim", "nvim-treesitter", "LuaSnip" }
     add_packages_to_workspace(plugins, new_config)
-  end)
-end
-
-lspconfig.util.default_config = vim.tbl_extend("force", lspconfig.util.default_config, {
-  on_new_config = make_on_new_config(lspconfig.util.default_config.on_new_config),
-})
-
-local opts = {
+  end,
   settings = {
     Lua = {
       telemetry = { enable = false },

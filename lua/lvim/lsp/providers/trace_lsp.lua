@@ -7,39 +7,23 @@ if vim.fn.executable "trace-lsp" ~= 1 and vim.fn.executable(cargo_bin) == 1 then
   cmd[1] = cargo_bin
 end
 
+local function get_root_dir(fname)
+  return util.root_pattern(".git", "foundry.toml")(fname) or vim.fs.dirname(fname) or vim.fn.getcwd()
+end
+
 if not configs.trace_lsp then
   configs.trace_lsp = {
     default_config = {
       cmd = cmd,
       filetypes = { "evm_trace", "trace" },
-      root_dir = function(fname)
-        return util.root_pattern(".git", "foundry.toml")(fname)
-          or vim.fs.dirname(fname)
-          or vim.fn.getcwd()
-      end,
+      root_dir = get_root_dir,
       settings = {},
     },
   }
 end
 
-local opts = {
+return {
   cmd = cmd,
   filetypes = { "evm_trace", "trace" },
-  root_dir = function(fname)
-    return util.root_pattern(".git", "foundry.toml")(fname)
-      or vim.fs.dirname(fname)
-      or vim.fn.getcwd()
-  end,
-  on_attach = function(client, bufnr)
-    require("lvim.lsp").common_on_attach(client, bufnr)
-    if client.server_capabilities.semanticTokensProvider then
-      vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(bufnr) and vim.lsp.buf_is_attached(bufnr, client.id) then
-          pcall(vim.lsp.semantic_tokens.start, bufnr, client.id)
-        end
-      end)
-    end
-  end,
+  root_dir = get_root_dir,
 }
-
-return opts
