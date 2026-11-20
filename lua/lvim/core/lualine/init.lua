@@ -1,4 +1,5 @@
 local M = {}
+
 M.config = function()
   lvim.builtin.lualine = {
     active = true,
@@ -45,7 +46,23 @@ M.setup = function()
     return
   end
 
-  require("lvim.core.lualine.styles").update()
+  local components = require "lvim.core.lualine.components"
+  local styles = require "lvim.core.lualine.styles"
+
+  components.refresh_highlights()
+  styles.update()
+
+  -- Register before lualine.setup so SLDiff* highlights refresh before lualine rebuilds its own
+  local group = vim.api.nvim_create_augroup("_lvim_lualine", { clear = true })
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      components.refresh_highlights()
+      if styles.sync_theme() then
+        lualine.setup(lvim.builtin.lualine)
+      end
+    end,
+  })
 
   lualine.setup(lvim.builtin.lualine)
 

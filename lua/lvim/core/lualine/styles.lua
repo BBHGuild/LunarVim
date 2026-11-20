@@ -73,6 +73,31 @@ styles.default = {
   extensions = {},
 }
 
+local lvim_sections = {
+  lualine_a = {
+    components.mode,
+  },
+  lualine_b = {
+    components.branch,
+  },
+  lualine_c = {
+    components.diff,
+    components.python_env,
+  },
+  lualine_x = {
+    components.diagnostics,
+    components.lsp,
+    components.spaces,
+    components.filetype,
+  },
+  lualine_y = {
+    components.location,
+  },
+  lualine_z = {
+    components.progress,
+  },
+}
+
 styles.lvim = {
   style = "lvim",
   options = {
@@ -81,52 +106,10 @@ styles.lvim = {
     icons_enabled = lvim.use_icons,
     component_separators = { left = "", right = "" },
     section_separators = { left = "", right = "" },
-    disabled_filetypes = { "alpha" },
+    disabled_filetypes = { statusline = { "alpha" } },
   },
-  sections = {
-    lualine_a = {
-      components.mode,
-    },
-    lualine_b = {
-      components.branch,
-    },
-    lualine_c = {
-      components.diff,
-      components.python_env,
-    },
-    lualine_x = {
-      components.diagnostics,
-      components.lsp,
-      components.spaces,
-      components.filetype,
-    },
-    lualine_y = { components.location },
-    lualine_z = {
-      components.progress,
-    },
-  },
-  inactive_sections = {
-    lualine_a = {
-      components.mode,
-    },
-    lualine_b = {
-      components.branch,
-    },
-    lualine_c = {
-      components.diff,
-      components.python_env,
-    },
-    lualine_x = {
-      components.diagnostics,
-      components.lsp,
-      components.spaces,
-      components.filetype,
-    },
-    lualine_y = { components.location },
-    lualine_z = {
-      components.progress,
-    },
-  },
+  sections = lvim_sections,
+  inactive_sections = lvim_sections,
   tabline = {},
   extensions = {},
 }
@@ -136,10 +119,7 @@ function M.get_style(style)
   if not vim.tbl_contains(style_keys, style) then
     local Log = require "lvim.core.log"
     Log:error(
-      "Invalid lualine style"
-        .. string.format('"%s"', style)
-        .. "options are: "
-        .. string.format('"%s"', table.concat(style_keys, '", "'))
+      string.format('Invalid lualine style "%s", options are: "%s"', tostring(style), table.concat(style_keys, '", "'))
     )
     Log:debug '"lvim" style is applied.'
     style = "lvim"
@@ -148,18 +128,54 @@ function M.get_style(style)
   return vim.deepcopy(styles[style])
 end
 
-function M.update()
-  local style = M.get_style(lvim.builtin.lualine.style)
+function M.resolve_theme(color_name)
+  local color_template = color_name or vim.g.colors_name or lvim.colorscheme
+  if not color_template or color_template == "" then
+    return "auto"
+  end
 
+  local ok_loader, loader = pcall(require, "lualine.utils.loader")
+  if ok_loader then
+    local theme_supported, template = pcall(loader.load_theme, color_template)
+    if theme_supported and type(template) == "table" then
+      return color_template
+    end
+    return "auto"
+  end
+
+  if #vim.api.nvim_get_runtime_file("lua/lualine/themes/" .. color_template .. ".lua", false) > 0 then
+    return color_template
+  end
+  return "auto"
+end
+
+function M.update()
+  local user_theme = lvim.builtin.lualine.options and lvim.builtin.lualine.options.theme
+  local auto_managed = user_theme == nil or user_theme == M._last_auto_theme
+
+  local style = M.get_style(lvim.builtin.lualine.style)
   lvim.builtin.lualine = vim.tbl_deep_extend("keep", lvim.builtin.lualine, style)
 
-  local color_template = vim.g.colors_name or lvim.colorscheme
-  local theme_supported, template = pcall(function()
-    require("lualine.utils.loader").load_theme(color_template)
-  end)
-  if theme_supported and template then
-    lvim.builtin.lualine.options.theme = color_template
+  if auto_managed then
+    local resolved = M.resolve_theme()
+    lvim.builtin.lualine.options.theme = resolved
+    M._last_auto_theme = resolved
+  else
+    M._last_auto_theme = nil
   end
+end
+
+function M.sync_theme()
+  if not M._last_auto_theme or lvim.builtin.lualine.options.theme ~= M._last_auto_theme then
+    return nil
+  end
+  local resolved = M.resolve_theme()
+  if resolved == M._last_auto_theme then
+    return nil
+  end
+  lvim.builtin.lualine.options.theme = resolved
+  M._last_auto_theme = resolved
+  return resolved
 end
 
 return M

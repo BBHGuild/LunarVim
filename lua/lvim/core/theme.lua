@@ -15,10 +15,10 @@ M.config = function()
           hl.IndentBlanklineContextChar = {
             fg = c.dark5,
           }
-          hl.TSConstructor = {
+          hl["@constructor"] = {
             fg = c.blue1,
           }
-          hl.TSTagDelimiter = {
+          hl["@tag.delimiter"] = {
             fg = c.dark5,
           }
         end,
@@ -46,44 +46,51 @@ M.config = function()
           "NeogitStatus",
           "help",
         },
-        day_brightness = 0.3, -- Adjusts the brightness of the colors of the **Day** style. Number between 0 and 1, from dull to vibrant colors
-        hide_inactive_statusline = false, -- Enabling this option, will hide inactive statuslines and replace them with a thin border instead. Should work with the standard **StatusLine** and **LuaLine**.
+        day_brightness = 0.3, -- Brightness of Day style (0..1, dull to vibrant)
+        hide_inactive_statusline = false, -- Hide inactive statuslines and draw a thin border instead
         dim_inactive = false, -- dims inactive windows
         lualine_bold = false, -- When `true`, section headers in the lualine theme will be bold
-        use_background = true, -- can be light/dark/auto. When auto, background will be set to vim.o.background
+        use_background = true, -- light/dark/auto; auto follows vim.o.background
       },
     },
   }
 end
 
+local function find_theme_entry(colorscheme)
+  local selected = lvim.builtin.theme.name
+  if selected and vim.startswith(colorscheme, selected) and type(lvim.builtin.theme[selected]) == "table" then
+    return selected, lvim.builtin.theme[selected]
+  end
+  for name, cfg in pairs(lvim.builtin.theme) do
+    if type(cfg) == "table" and vim.startswith(colorscheme, name) then
+      return name, cfg
+    end
+  end
+  return nil, nil
+end
+
 M.setup = function()
   -- avoid running in headless mode since it's harder to detect failures
   if #vim.api.nvim_list_uis() == 0 then
-    Log:debug "headless mode detected, skipping running setup for lualine"
+    Log:debug "headless mode detected, skipping running setup for theme"
     return
   end
 
-  local selected_theme = lvim.builtin.theme.name
-
-  if vim.startswith(lvim.colorscheme, selected_theme) then
+  local selected_theme, theme_cfg = find_theme_entry(lvim.colorscheme)
+  if selected_theme and theme_cfg then
     local status_ok, plugin = pcall(require, selected_theme)
-    if not status_ok then
-      return
+    if status_ok and type(plugin.setup) == "function" then
+      pcall(plugin.setup, theme_cfg.options)
     end
-    pcall(function()
-      plugin.setup(lvim.builtin.theme[selected_theme].options)
-    end)
   end
 
-  -- ref: https://github.com/neovim/neovim/issues/18201#issuecomment-1104754564
   local colors = vim.api.nvim_get_runtime_file(("colors/%s.*"):format(lvim.colorscheme), false)
   if #colors == 0 then
     Log:debug(string.format("Could not find '%s' colorscheme", lvim.colorscheme))
     return
   end
 
-  vim.g.colors_name = lvim.colorscheme
-  vim.cmd("colorscheme " .. lvim.colorscheme)
+  vim.cmd.colorscheme(lvim.colorscheme)
 
   if package.loaded.lualine then
     require("lvim.core.lualine").setup()
