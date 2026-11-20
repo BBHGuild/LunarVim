@@ -4,11 +4,16 @@ on:
   pull_request:
     branches:
       - "master"
+      - "rolling"
     paths:
+      - 'init.lua'
+      - 'colors/**'
+      - 'ftplugin/**'
       - 'lua/**'
       - 'snapshots/**'
       - 'tests/**'
       - 'utils/**'
+      - '.stylua.toml'
 
 jobs:
   stylua-check:
@@ -18,11 +23,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Lint with stylua
-        uses: JohnnyMorganz/stylua-action@v2
+        uses: JohnnyMorganz/stylua-action@v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # CLI arguments
-          version: 0.15.3
+          version: latest
           args: --check .
 
   shfmt-check:

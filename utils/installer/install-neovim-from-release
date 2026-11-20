@@ -1,36 +1,69 @@
 #!/usr/bin/env bash
 
-set -eu pipefall
+set -euo pipefail
 
 declare -r LV_INSTALL_PREFIX="${INSTALL_PREFIX:-"$HOME/.local"}"
-declare -r RELEASE_VER="${RELEASE_VER:-latest}" # can be set to nightly
+declare -r RELEASE_VER="${RELEASE_VER:-latest}" # can be set to nightly or a tag like v0.11.0
 
 declare ARCHIVE_NAME
 declare OS
+declare ARCH
 
 OS="$(uname -s)"
+ARCH="$(uname -m)"
 
-if [ "$OS" == "Linux" ]; then
-  ARCHIVE_NAME="nvim-linux64"
-elif [ "$OS" == "Darwin" ]; then
-  ARCHIVE_NAME="nvim-macos-x86_64"
-else
-  echo "$OS platform is not supported currently"
-  exit 1
-fi
+case "$OS" in
+  Linux)
+    case "$ARCH" in
+      x86_64 | amd64)
+        ARCHIVE_NAME="nvim-linux-x86_64"
+        ;;
+      aarch64 | arm64)
+        ARCHIVE_NAME="nvim-linux-arm64"
+        ;;
+      *)
+        echo "Unsupported Linux architecture: $ARCH" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  Darwin)
+    case "$ARCH" in
+      x86_64)
+        ARCHIVE_NAME="nvim-macos-x86_64"
+        ;;
+      arm64)
+        ARCHIVE_NAME="nvim-macos-arm64"
+        ;;
+      *)
+        echo "Unsupported macOS architecture: $ARCH" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "$OS platform is not supported currently" >&2
+    exit 1
+    ;;
+esac
 
 if [[ "${RELEASE_VER}" == "latest" ]]; then
-  declare -r RELEASE_URL="https://github.com/neovim/neovim/releases/${RELEASE_VER}/download/${ARCHIVE_NAME}.tar.gz"
+  declare -r RELEASE_BASE_URL="https://github.com/neovim/neovim/releases/latest/download"
 else
-  declare -r RELEASE_URL="https://github.com/neovim/neovim/releases/download/${RELEASE_VER}/${ARCHIVE_NAME}.tar.gz"
+  declare -r RELEASE_BASE_URL="https://github.com/neovim/neovim/releases/download/${RELEASE_VER}"
 fi
-declare -r CHECKSUM_URL="$RELEASE_URL.sha256sum"
+
+declare -r RELEASE_URL="${RELEASE_BASE_URL}/${ARCHIVE_NAME}.tar.gz"
+declare -r CHECKSUM_URL="${RELEASE_URL}.sha256sum"
+declare -r SHASUM_URL="${RELEASE_BASE_URL}/shasum.txt"
 
 DOWNLOAD_DIR="$(mktemp -d)"
 readonly DOWNLOAD_DIR
 
-RELEASE_SHA="$(curl -Ls "$CHECKSUM_URL" | awk '{print $1}')"
-readonly RELEASE_SHA
+function cleanup() {
+  rm -rf "$DOWNLOAD_DIR"
+}
+trap cleanup EXIT
 
 function main() {
   if [ ! -d "$LV_INSTALL_PREFIX" ]; then
@@ -44,30 +77,47 @@ function main() {
 function download_neovim() {
   echo "Downloading Neovim's binary from $RELEASE_VER release.."
   if ! curl --progress-bar --fail -L "$RELEASE_URL" -o "$DOWNLOAD_DIR/$ARCHIVE_NAME.tar.gz"; then
-    echo "Download failed.  Check that the release/filename are correct."
+    echo "Download failed. Check that the release/filename are correct." >&2
     exit 1
   fi
   echo "Download complete!"
 }
 
+function fetch_release_sha() {
+  local sha=""
+  if sha="$(curl -fsSL "$CHECKSUM_URL" 2>/dev/null | awk '{print $1}')" && [ -n "$sha" ]; then
+    printf "%s\n" "$sha"
+    return 0
+  fi
+  if sha="$(curl -fsSL "$SHASUM_URL" 2>/dev/null | awk -v f="${ARCHIVE_NAME}.tar.gz" '$2 == f {print $1; exit}')" && [ -n "$sha" ]; then
+    printf "%s\n" "$sha"
+    return 0
+  fi
+  return 1
+}
+
 function verify_neovim() {
   echo "Verifying the installation.."
-  DOWNLOADED_SHA="$(openssl dgst -sha256 "$DOWNLOAD_DIR/$ARCHIVE_NAME.tar.gz" | awk '{print $2}')"
+  local release_sha
+  if ! release_sha="$(fetch_release_sha)"; then
+    echo "Error! Failed to download checksum for ${ARCHIVE_NAME}.tar.gz." >&2
+    exit 1
+  fi
 
-  if [ "$RELEASE_SHA" != "$DOWNLOADED_SHA" ]; then
-    echo "Error! checksum mismatch."
-    echo "Expected: $RELEASE_SHA but got: $DOWNLOADED_SHA"
+  local downloaded_sha
+  downloaded_sha="$(openssl dgst -sha256 "$DOWNLOAD_DIR/$ARCHIVE_NAME.tar.gz" | awk '{print $2}')"
+
+  if [ "$release_sha" != "$downloaded_sha" ]; then
+    echo "Error! checksum mismatch." >&2
+    echo "Expected: $release_sha but got: $downloaded_sha" >&2
     exit 1
   fi
   echo "Verification complete!"
 }
 
 function install_neovim() {
-
   echo "Installing Neovim.."
-  pushd "$DOWNLOAD_DIR"
-  tar -xzf "$DOWNLOAD_DIR/$ARCHIVE_NAME.tar.gz"
-  popd
+  tar -xzf "$DOWNLOAD_DIR/$ARCHIVE_NAME.tar.gz" -C "$DOWNLOAD_DIR"
   # https://dev.to/ackshaey/macos-vs-linux-the-cp-command-will-trip-you-up-2p00
   cp -r "$DOWNLOAD_DIR/$ARCHIVE_NAME/." "$LV_INSTALL_PREFIX"
   echo "Installation complete!"
@@ -75,8 +125,8 @@ function install_neovim() {
 }
 
 function __invalid__prefix__handler() {
-  echo "Error! Invalid value for LV_INSTALL_PREFIX: [$INSTALL_PREFIX]"
-  echo "Please verify that the folder exists and re-run the installer!"
+  echo "Error! Invalid value for LV_INSTALL_PREFIX: [$LV_INSTALL_PREFIX]" >&2
+  echo "Please verify that the folder exists and re-run the installer!" >&2
   exit 1
 }
 

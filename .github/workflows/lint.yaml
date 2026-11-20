@@ -3,12 +3,18 @@ name: lint
 on:
   pull_request:
     branches:
+      - "master"
       - "rolling"
     paths:
+      - 'init.lua'
+      - 'colors/**'
+      - 'ftplugin/**'
       - 'lua/**'
       - 'snapshots/**'
       - 'tests/**'
       - 'utils/**'
+      - '.luacheckrc'
+      - 'Makefile'
 
 jobs:
   lua-linter:
@@ -35,4 +41,3 @@ jobs:
         uses: ludeeus/action-shellcheck@master
         with:
           scandir: "./utils"
-          ignore: "bin"

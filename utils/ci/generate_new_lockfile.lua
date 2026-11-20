@@ -1,11 +1,19 @@
-local sp = os.getenv "SNAPSHOT_PATH"
+local sp = assert(os.getenv "SNAPSHOT_PATH", "SNAPSHOT_PATH is not set")
 
 local function call_proc(process, opts, cb)
   local output, error_output = "", ""
+  local uv = vim.uv or vim.loop
+  local handle
+
+  local stdout = uv.new_pipe(false)
+  local stderr = uv.new_pipe(false)
+
   local handle_stdout = function(err, chunk)
     assert(not err, err)
     if chunk then
       output = output .. chunk
+    else
+      stdout:close()
     end
   end
 
@@ -13,14 +21,10 @@ local function call_proc(process, opts, cb)
     assert(not err, err)
     if chunk then
       error_output = error_output .. chunk
+    else
+      stderr:close()
     end
   end
-
-  local uv = vim.loop
-  local handle
-
-  local stdout = uv.new_pipe(false)
-  local stderr = uv.new_pipe(false)
 
   local stdio = { nil, stdout, stderr }
 
@@ -31,16 +35,23 @@ local function call_proc(process, opts, cb)
       if code ~= 0 then
         stdout:read_stop()
         stderr:read_stop()
+        if not stdout:is_closing() then
+          stdout:close()
+        end
+        if not stderr:is_closing() then
+          stderr:close()
+        end
       end
 
       local check = uv.new_check()
       check:start(function()
-        for _, pipe in ipairs(stdio) do
+        for _, pipe in ipairs { stdout, stderr } do
           if pipe and not pipe:is_closing() then
             return
           end
         end
         check:stop()
+        check:close()
         handle:close()
         cb(code, output, error_output)
       end)
@@ -80,10 +91,10 @@ local function write_lockfile(verbose)
   end)
 
   for _, entry in pairs(default_plugins) do
-    local on_done = function(success, result, errors)
+    local on_done = function(code, result, errors)
       completed = completed + 1
-      if not success then
-        print("error: " .. errors)
+      if code ~= 0 then
+        print("error [" .. entry.name .. "]: " .. errors)
         return
       end
       local latest_sha = result:gsub("\tHEAD\n", ""):sub(1, 7)
@@ -119,6 +130,7 @@ local function write_lockfile(verbose)
   local fd = assert(io.open(sp, "w"))
   fd:write(vim.json.encode(plugins_list), "\n")
   fd:flush()
+  fd:close()
 end
 
 write_lockfile()

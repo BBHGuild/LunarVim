@@ -7,13 +7,13 @@ repos:
         language: system
         types: [shell]
         entry: bash
-        args: [-c, make lint-sh]
+        args: [-c, make style-sh]
       - id: shellcheck
         name: shellcheck
         language: system
         types: [shell]
         entry: bash
-        args: [-c, make style-sh]
+        args: [-c, make lint-sh]
       - id: stylua
         name: StyLua
         language: rust

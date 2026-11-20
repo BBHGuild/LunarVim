@@ -5,33 +5,22 @@ stds.nvim = {
   globals = {
     "lvim",
     "reload",
-    vim = { fields = { "g" } },
-    "TERMINAL",
-    "USER",
-    "C",
-    "Config",
-    "WORKSPACE_PATH",
-    "JAVA_LS_EXECUTABLE",
-    "MUtils",
-    "USER_CONFIG_PATH",
-    os = { fields = { "capture" } },
+    "vim",
   },
   read_globals = {
     "jit",
-    "os",
-    "vim",
     "join_paths",
     "get_runtime_dir",
     "get_config_dir",
     "get_cache_dir",
     "get_lvim_base_dir",
     "require_clean",
+    "require_safe",
   },
 }
 std = "lua51+nvim"
 
-files["tests/*_spec.lua"].std = "lua51+nvim+busted"
-files["lua/lvim/impatient*"].ignore = {"121"}
+files["tests/**/*_spec.lua"].std = "lua51+nvim+busted"
 
 -- Don't report unused self arguments of methods.
 self = false

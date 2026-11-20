@@ -23,10 +23,10 @@ generate_new_lockfile:
 lint: lint-lua lint-sh
 
 lint-lua:
-	luacheck *.lua lua/* tests/*
+	luacheck *.lua colors/* ftplugin/* lua/* tests/*
 
 lint-sh:
-	shfmt -f . | grep -v jdtls | xargs shellcheck
+	shfmt -f . | xargs shellcheck
 
 style: style-lua style-sh
 
@@ -34,9 +34,9 @@ style-lua:
 	stylua --config-path .stylua.toml --check .
 
 style-sh:
-	shfmt -f . | grep -v jdtls | xargs shfmt -i 2 -ci -bn -l -d
+	shfmt -f . | xargs shfmt -i 2 -ci -bn -l -d
 
 test:
 	bash ./utils/ci/run_test.sh "$(TEST)"
 
-.PHONY: install install-neovim-binary uninstall lint style test
+.PHONY: install install-bin install-neovim-binary uninstall generate_new_lockfile lint lint-lua lint-sh style style-lua style-sh test

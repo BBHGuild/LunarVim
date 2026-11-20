@@ -1,25 +1,5 @@
-dein
 tags*
 .netrwhist
-pythonpath.vim
-nodepath.vim
-autoload/plugged/*
-vimspector-config/gadgets/*
-paths.vim
-session
-wiki/
-pack/
-utils/java/*
-lv-config.lua
-lua-language-server/
-eclipse.jdt.ls/
-.language-servers/
-.debuggers/
-spell/
-nv-settings.lua
-lv-settings.lua
-lua/lv-user/
-lua/lv-user-config/
 
 *.tmp
 *.temp
@@ -27,7 +7,6 @@ lua/lv-user-config/
 *.backup
 *.old
 
-.luarc.json
 .luacheckcache
 docs/book/
 parser/

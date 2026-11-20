@@ -10,6 +10,7 @@ local fd = io.open(default_snapshot_path, "rb")
 local content
 if fd then
   content = fd:read "*a"
+  fd:close()
 end
 local default_sha1 = vim.json.decode(content)
 
@@ -47,10 +48,18 @@ end
 
 local function call_proc(process, opts, cb)
   local output, error_output = "", ""
+  local uv = vim.uv or vim.loop
+  local handle
+
+  local stdout = uv.new_pipe(false)
+  local stderr = uv.new_pipe(false)
+
   local handle_stdout = function(err, chunk)
     assert(not err, err)
     if chunk then
       output = output .. chunk
+    else
+      stdout:close()
     end
   end
 
@@ -58,14 +67,10 @@ local function call_proc(process, opts, cb)
     assert(not err, err)
     if chunk then
       error_output = error_output .. chunk
+    else
+      stderr:close()
     end
   end
-
-  local uv = vim.loop
-  local handle
-
-  local stdout = uv.new_pipe(false)
-  local stderr = uv.new_pipe(false)
 
   local stdio = { nil, stdout, stderr }
 
@@ -78,16 +83,23 @@ local function call_proc(process, opts, cb)
         stdout:read_stop()
         ---@diagnostic disable-next-line: undefined-field
         stderr:read_stop()
+        if not stdout:is_closing() then
+          stdout:close()
+        end
+        if not stderr:is_closing() then
+          stderr:close()
+        end
       end
 
       local check = uv.new_check()
       check:start(function()
-        for _, pipe in ipairs(stdio) do
+        for _, pipe in ipairs { stdout, stderr } do
           if pipe and not pipe:is_closing() then
             return
           end
         end
         check:stop()
+        check:close()
         handle:close()
         cb(code, output, error_output)
       end)
@@ -103,7 +115,7 @@ end
 local function verify_core_plugins(verbose)
   for _, spec in pairs(core_plugins) do
     local path = get_install_path(spec)
-    if spec.enabled or spec.enabled == nil and path then
+    if (spec.enabled or spec.enabled == nil) and path then
       table.insert(collection, {
         name = get_short_name(spec),
         commit = get_default_sha1(spec),
