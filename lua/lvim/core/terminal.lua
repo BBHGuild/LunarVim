@@ -171,4 +171,268 @@ M.lazygit_toggle = function()
   lazygit:toggle()
 end
 
+local function terminal_base_key(info)
+  return info.custom_name or (info.dir_name .. ":" .. info.shell_name)
+end
+
+---Extract clean directory, shell, and custom name metadata for a terminal buffer
+---@param bufnr? integer
+---@return { bufnr: integer, dir: string, dir_name: string, shell_name: string, custom_name: string? }?
+M.get_terminal_info = function(bufnr)
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return nil
+  end
+
+  local raw_name = vim.api.nvim_buf_get_name(bufnr)
+  if vim.bo[bufnr].buftype ~= "terminal" and not raw_name:match "^term://" then
+    return nil
+  end
+
+  local uv = vim.uv or vim.loop
+  local dir
+  local ok_pid, pid = pcall(vim.api.nvim_buf_get_var, bufnr, "terminal_job_pid")
+  if ok_pid and type(pid) == "number" and pid > 0 and uv and uv.fs_readlink then
+    local proc_cwd = uv.fs_readlink("/proc/" .. tostring(pid) .. "/cwd")
+    if proc_cwd and proc_cwd ~= "" then
+      dir = proc_cwd
+    end
+  end
+
+  if not dir or dir == "" then
+    local parsed_cwd = raw_name:match "^term://(.-)//%d+:"
+    if parsed_cwd and parsed_cwd ~= "" then
+      if parsed_cwd:sub(1, 1) == "~" then
+        parsed_cwd = vim.fn.expand(parsed_cwd)
+      end
+      dir = parsed_cwd
+    end
+  end
+
+  if not dir or dir == "" then
+    dir = vim.fn.getcwd()
+  end
+
+  local clean_dir = dir:gsub("/+$", "")
+  local home = (uv and uv.os_homedir and uv.os_homedir()) or vim.fn.expand "~"
+  if home then
+    home = home:gsub("/+$", "")
+  end
+
+  local dir_name
+  if clean_dir == "" then
+    dir_name = "/"
+  elseif home and clean_dir == home then
+    dir_name = "~"
+  else
+    dir_name = vim.fn.fnamemodify(clean_dir, ":t")
+  end
+
+  local cmd = raw_name:match "^term://.-//%d+:(.*)$" or lvim.builtin.terminal.shell or vim.o.shell or "sh"
+  cmd = cmd:gsub(";#toggleterm#.*$", "")
+  cmd = vim.trim(cmd)
+  local bin = cmd:match "^%S+" or cmd
+  local shell_name = vim.fn.fnamemodify(bin, ":t")
+  if shell_name == "" then
+    shell_name = "term"
+  end
+
+  local ok_custom, custom_name = pcall(vim.api.nvim_buf_get_var, bufnr, "term_custom_name")
+  if not ok_custom or type(custom_name) ~= "string" or vim.trim(custom_name) == "" then
+    custom_name = nil
+  else
+    custom_name = vim.trim(custom_name)
+  end
+
+  return {
+    bufnr = bufnr,
+    dir = dir,
+    dir_name = dir_name,
+    shell_name = shell_name,
+    custom_name = custom_name,
+  }
+end
+
+---Format a clean, deduplicated label for a terminal buffer
+---@param bufnr? integer
+---@param opts? { picker?: boolean, short?: boolean }
+---@return string
+M.get_terminal_label = function(bufnr, opts)
+  opts = opts or {}
+  local info = M.get_terminal_info(bufnr)
+  if not info then
+    return "[Terminal]"
+  end
+
+  local target_key = terminal_base_key(info)
+  local dup_index = 1
+  local dup_total = 0
+
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+      local b_info = M.get_terminal_info(b)
+      if b_info and terminal_base_key(b_info) == target_key then
+        dup_total = dup_total + 1
+        if b == info.bufnr then
+          dup_index = dup_total
+        end
+      end
+    end
+  end
+
+  if info.custom_name then
+    local cname = (dup_total > 1 and dup_index > 1) and string.format("%s #%d", info.custom_name, dup_index)
+      or info.custom_name
+    if opts.picker then
+      return string.format("%s  [%s · %s]", cname, info.dir_name, info.shell_name)
+    end
+    return cname
+  end
+
+  if dup_total > 1 and dup_index > 1 then
+    return string.format("%s (%s #%d)", info.dir_name, info.shell_name, dup_index)
+  end
+  return string.format("%s (%s)", info.dir_name, info.shell_name)
+end
+
+---Prompt to set or reset a custom name for a terminal buffer
+---@param bufnr? integer
+---@param new_name? string
+---@param on_done? fun(bufnr: integer, custom_name: string?)
+M.rename_terminal = function(bufnr, new_name, on_done)
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  if not M.get_terminal_info(bufnr) then
+    local found = nil
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local b = vim.api.nvim_win_get_buf(win)
+      if M.get_terminal_info(b) then
+        found = b
+        break
+      end
+    end
+    if not found then
+      vim.notify("Current buffer is not a terminal", vim.log.levels.WARN)
+      return
+    end
+    bufnr = found
+  end
+
+  local function apply_name(val)
+    if val == nil then
+      return
+    end
+    local trimmed = vim.trim(val)
+    vim.b[bufnr].term_custom_name = trimmed ~= "" and trimmed or nil
+    pcall(vim.cmd.redrawtabline)
+    if on_done then
+      pcall(on_done, bufnr, vim.b[bufnr].term_custom_name)
+    end
+  end
+
+  if new_name ~= nil then
+    apply_name(new_name)
+    return
+  end
+
+  local info = M.get_terminal_info(bufnr)
+  local default_val = (info and info.custom_name) or ""
+  local prompt = string.format(
+    "Terminal name (empty for default '%s (%s)'): ",
+    info and info.dir_name or "dir",
+    info and info.shell_name or "shell"
+  )
+  vim.ui.input({ prompt = prompt, default = default_val }, apply_name)
+end
+
+local function exit_active_mode()
+  local mode = vim.api.nvim_get_mode().mode
+  local prefix = mode:sub(1, 1)
+  if prefix == "t" or prefix == "i" then
+    vim.cmd "stopinsert"
+  elseif prefix == "v" or prefix == "V" or prefix == "\22" then
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+  end
+end
+
+---Exit insert/terminal/visual mode and move focus out of auxiliary/floating windows
+M.focus_main_window = function()
+  exit_active_mode()
+  local cur_win = vim.api.nvim_get_current_win()
+  local cur_cfg = vim.api.nvim_win_get_config(cur_win)
+  local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
+  local aux_ft = { NvimTree = true, trouble = true, lir = true, qf = true, Outline = true }
+  if cur_cfg.relative ~= "" or aux_ft[cur_ft] then
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local cfg = vim.api.nvim_win_get_config(win)
+      local buf = vim.api.nvim_win_get_buf(win)
+      local ft = vim.bo[buf].filetype
+      if cfg.relative == "" and not aux_ft[ft] then
+        vim.api.nvim_set_current_win(win)
+        break
+      end
+    end
+  end
+end
+
+---Open the Telescope buffer/tab picker from an active editing window
+M.open_buffer_picker = function()
+  M.focus_main_window()
+  require("telescope.builtin").buffers()
+end
+
+---Toggle NvimTree file explorer from any mode
+M.toggle_explorer = function()
+  exit_active_mode()
+  vim.cmd "NvimTreeToggle"
+end
+
+---Open Telescope project file finder from an active editing window
+M.find_files = function()
+  M.focus_main_window()
+  require("lvim.core.telescope.custom-finders").find_project_files()
+end
+
+---Open Telescope live grep from an active editing window
+M.live_grep = function()
+  M.focus_main_window()
+  require("telescope.builtin").live_grep()
+end
+
+---Toggle Lazygit floating terminal from any mode
+M.toggle_lazygit = function()
+  exit_active_mode()
+  M.lazygit_toggle()
+end
+
+---Open Telescope recent files picker from an active editing window
+M.recent_files = function()
+  M.focus_main_window()
+  require("telescope.builtin").oldfiles()
+end
+
+---Toggle between Terminal typing mode and Terminal-Normal (buffer) mode
+M.toggle_terminal_normal_mode = function()
+  if vim.bo.buftype ~= "terminal" then
+    return
+  end
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:sub(1, 1) == "t" then
+    vim.cmd "stopinsert"
+  else
+    vim.cmd "startinsert"
+  end
+end
+
+---Open the Space Which-Key leader menu from any mode (e.g. inside terminal)
+M.open_leader_menu = function()
+  exit_active_mode()
+  pcall(function()
+    require("which-key").show(" ", { mode = "n", auto = true })
+  end)
+end
+
 return M

@@ -18,6 +18,17 @@ M.defaults = {
     end,
   },
   {
+    name = "TerminalRename",
+    fn = function(opts)
+      local arg = opts and opts.args ~= "" and opts.args or nil
+      if arg == '""' or arg == "''" then
+        arg = ""
+      end
+      require("lvim.core.terminal").rename_terminal(0, arg)
+    end,
+    opts = { nargs = "?" },
+  },
+  {
     name = "LvimToggleFormatOnSave",
     fn = function()
       require("lvim.core.autocmds").toggle_format_on_save()
