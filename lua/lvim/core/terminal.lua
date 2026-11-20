@@ -443,4 +443,17 @@ M.rename_terminal = function(bufnr, new_name, on_done)
   vim.ui.input({ prompt = prompt, default = default_val }, apply_name)
 end
 
+local navigation = require "lvim.core.navigation"
+
+-- Backward-compatible aliases for user configs calling navigation helpers on lvim.core.terminal
+M.focus_main_window = navigation.focus_main_window
+M.open_buffer_picker = navigation.open_buffer_picker
+M.toggle_explorer = navigation.toggle_explorer
+M.find_files = navigation.find_files
+M.live_grep = navigation.live_grep
+M.toggle_lazygit = navigation.toggle_lazygit
+M.recent_files = navigation.recent_files
+M.toggle_terminal_normal_mode = navigation.toggle_terminal_normal_mode
+M.open_leader_menu = navigation.open_leader_menu
+
 return M

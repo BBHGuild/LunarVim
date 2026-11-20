@@ -138,6 +138,19 @@ M.move_buffer = function(direction)
   end
 end
 
+---Toggle between Terminal typing mode and Terminal-Normal (buffer) mode
+M.toggle_terminal_normal_mode = function()
+  if vim.bo.buftype ~= "terminal" then
+    return
+  end
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:sub(1, 1) == "t" then
+    M.exit_active_mode()
+  else
+    vim.cmd "startinsert"
+  end
+end
+
 ---Open the leader Which-Key menu from any mode (e.g. inside terminal/insert)
 M.open_leader_menu = function()
   M.exit_active_mode()

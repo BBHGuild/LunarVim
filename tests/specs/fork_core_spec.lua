@@ -246,6 +246,24 @@ describe("fork core modules", function()
       assert.equal(main_win, vim.api.nvim_get_current_win())
       pcall(vim.api.nvim_win_close, float_win, true)
     end)
+
+    it("exposes backward-compatible navigation helpers on lvim.core.terminal", function()
+      local helpers = {
+        "focus_main_window",
+        "open_buffer_picker",
+        "toggle_explorer",
+        "find_files",
+        "live_grep",
+        "toggle_lazygit",
+        "recent_files",
+        "toggle_terminal_normal_mode",
+        "open_leader_menu",
+      }
+      for _, name in ipairs(helpers) do
+        assert.is_function(terminal[name], "missing terminal." .. name)
+        assert.equal(navigation[name], terminal[name])
+      end
+    end)
   end)
 
   describe("lvim.core.bufferline", function()
