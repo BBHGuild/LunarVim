@@ -121,7 +121,7 @@ function M.setup()
       if type(opts) == "table" then
         return not vim.diagnostic.is_enabled(opts)
       end
-      return not vim.diagnostic.is_enabled { bufnr = opts, ns_id = namespace }
+      return not vim.diagnostic.is_enabled { bufnr = opts or 0, ns_id = namespace }
     end
 
     ---@diagnostic disable-next-line: duplicate-set-field

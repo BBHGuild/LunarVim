@@ -62,7 +62,7 @@ body:
       label: "Steps to reproduce"
       description: "Steps to reproduce using the minimal config."
       placeholder: |
-        1. `nvim -u ~/.local/share/lunarvim/lvim/tests/minimal_lsp.lua`
+        1. `nvim -u ~/.local/share/lunarvim/lvim/tests/minimal_init.lua`
         2. ...
   - type: textarea
     id: screenshots

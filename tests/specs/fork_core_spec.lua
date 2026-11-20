@@ -1,0 +1,452 @@
+local bufferline = require "lvim.core.bufferline"
+local commands = require "lvim.core.commands"
+local compat = require "lvim.compat"
+local keymappings = require "lvim.keymappings"
+local navigation = require "lvim.core.navigation"
+local terminal = require "lvim.core.terminal"
+
+local function ensure_lspconfig_rtp()
+  if pcall(require, "lspconfig.util") then
+    return
+  end
+  local lspconfig_dir = join_paths(get_runtime_dir(), "site", "pack", "lazy", "opt", "nvim-lspconfig")
+  if vim.fn.isdirectory(lspconfig_dir) == 1 then
+    vim.opt.rtp:append(lspconfig_dir)
+  end
+end
+
+describe("fork core modules", function()
+  local created_bufs = {}
+
+  local function track_buf(bufnr)
+    created_bufs[#created_bufs + 1] = bufnr
+    return bufnr
+  end
+
+  local function make_fake_term_buf(name, listed)
+    local buf = track_buf(vim.api.nvim_create_buf(listed ~= false, true))
+    vim.api.nvim_buf_set_name(buf, name)
+    return buf
+  end
+
+  before_each(function()
+    created_bufs = {}
+    vim.cmd [[
+      let v:errmsg = ""
+      let v:errors = []
+    ]]
+  end)
+
+  after_each(function()
+    pcall(vim.cmd, "cclose")
+    pcall(vim.cmd, "lclose")
+    if vim.fn.tabpagenr "$" > 1 then
+      pcall(vim.cmd, "tabonly!")
+    end
+    if #vim.api.nvim_tabpage_list_wins(0) > 1 then
+      pcall(vim.cmd, "only!")
+    end
+    for _, buf in ipairs(created_bufs) do
+      if vim.api.nvim_buf_is_valid(buf) then
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      end
+    end
+    terminal.invalidate_terminal_cache()
+
+    assert.equal("", vim.fn.eval "v:errmsg")
+    assert.equal("", vim.fn.eval "v:exception")
+    assert.True(vim.tbl_isempty(vim.fn.eval "v:errors"))
+  end)
+
+  describe("lvim.compat", function()
+    it("is idempotent and supports table and positional vim.validate forms", function()
+      compat.setup()
+      local validate_ref = vim.validate
+      compat.setup()
+      assert.equal(validate_ref, vim.validate)
+
+      -- Legacy table form with short type aliases and optional flag
+      assert.has_no.errors(function()
+        vim.validate {
+          str_val = { "hello", "s" },
+          num_val = { 42, "n" },
+          tbl_val = { {}, "t" },
+          bool_val = { true, "b" },
+          fn_val = { function() end, "f" },
+          callable_val = { setmetatable({}, { __call = function() end }), "c" },
+          union_val = { 10, { "s", "n" } },
+          opt_val = { nil, "s", true },
+        }
+      end)
+
+      assert.has_error(function()
+        vim.validate {
+          bad_val = { 123, "s" },
+        }
+      end)
+
+      -- Modern positional form
+      assert.has_no.errors(function()
+        vim.validate("pos_str", "ok", "string")
+        vim.validate("pos_opt", nil, "number", true)
+      end)
+
+      assert.has_error(function()
+        vim.validate("pos_bad", 99, "string")
+      end)
+    end)
+
+    it("supports diagnostic.is_disabled(nil, ns) and diagnostic.disable", function()
+      compat.setup()
+      local buf = track_buf(vim.api.nvim_create_buf(false, true))
+      local ns = vim.api.nvim_create_namespace "lvim_compat_test_ns"
+
+      vim.api.nvim_win_set_buf(0, buf)
+      vim.diagnostic.enable(true, { bufnr = buf, ns_id = ns })
+      vim.diagnostic.enable(true, { ns_id = ns })
+
+      assert.is_false(vim.diagnostic.is_disabled(buf, ns))
+      assert.is_false(vim.diagnostic.is_disabled(nil, ns))
+
+      vim.diagnostic.disable(buf, ns)
+      assert.is_true(vim.diagnostic.is_disabled(buf, ns))
+      assert.is_true(vim.diagnostic.is_disabled { bufnr = buf, ns_id = ns })
+
+      vim.diagnostic.disable(nil, ns)
+      assert.is_true(vim.diagnostic.is_disabled(nil, ns))
+
+      vim.diagnostic.enable(true, { bufnr = buf, ns_id = ns })
+      vim.diagnostic.enable(true, { ns_id = ns })
+      assert.is_false(vim.diagnostic.is_disabled(nil, ns))
+    end)
+
+    it("wraps LSP client methods for both dot-call and colon-call including request_sync", function()
+      local calls = {}
+      local client = {
+        request = function(self, method, params, handler, bufnr)
+          calls[#calls + 1] = { fn = "request", self = self, method = method, params = params, bufnr = bufnr }
+          return true, 1
+        end,
+        request_sync = function(self, method, params, timeout_ms, bufnr)
+          calls[#calls + 1] = {
+            fn = "request_sync",
+            self = self,
+            method = method,
+            params = params,
+            timeout_ms = timeout_ms,
+            bufnr = bufnr,
+          }
+          return { result = { ok = true } }
+        end,
+      }
+
+      compat.wrap_lsp_client(client)
+      local wrapped_req = client.request
+      compat.wrap_lsp_client(client)
+      assert.is_true(client._lvim_wrapped)
+      assert.equal(wrapped_req, client.request)
+
+      -- Dot-call (legacy plugin call without self)
+      local ok1, id1 = client.request("textDocument/hover", { line = 1 }, nil, 0)
+      assert.is_true(ok1)
+      assert.equal(1, id1)
+      assert.equal(client, calls[1].self)
+      assert.equal("textDocument/hover", calls[1].method)
+
+      -- Colon-call (select(1, ...) == client must not double-prepend self)
+      client:request("textDocument/definition", { line = 2 }, nil, 0)
+      assert.equal(client, calls[2].self)
+      assert.equal("textDocument/definition", calls[2].method)
+
+      -- Dot-call and colon-call on request_sync
+      local res_dot = client.request_sync("textDocument/formatting", { tabSize = 2 }, 500, 0)
+      assert.same({ result = { ok = true } }, res_dot)
+      assert.equal(client, calls[3].self)
+      assert.equal(500, calls[3].timeout_ms)
+
+      local res_colon = client:request_sync("textDocument/codeAction", { only = {} }, 250, 0)
+      assert.same({ result = { ok = true } }, res_colon)
+      assert.equal(client, calls[4].self)
+      assert.equal(250, calls[4].timeout_ms)
+    end)
+  end)
+
+  describe("lvim.core.terminal and lvim.core.navigation", function()
+    it("deduplicates terminal labels, formats custom names, and invalidates cache on rename_terminal", function()
+      local b1 = make_fake_term_buf("term:///tmp/app-service//101:/bin/bash;#toggleterm#1", true)
+      local b2 = make_fake_term_buf("term:///tmp/app-service//102:/bin/bash;#toggleterm#2", true)
+      terminal.invalidate_terminal_cache()
+
+      local info1 = terminal.get_terminal_info(b1)
+      assert.is_not_nil(info1)
+      assert.equal("app-service", info1.dir_name)
+      assert.equal("bash", info1.shell_name)
+      assert.is_nil(info1.custom_name)
+
+      assert.equal("app-service (bash)", terminal.get_terminal_label(b1))
+      assert.equal("app-service (bash #2)", terminal.get_terminal_label(b2))
+
+      -- Renaming b1 invalidates the cache immediately and leaves b2 as the sole default-named terminal
+      local callback_name
+      terminal.rename_terminal(b1, "  backend  ", function(_, cname)
+        callback_name = cname
+      end)
+      assert.equal("backend", callback_name)
+      assert.equal("backend", terminal.get_terminal_info(b1).custom_name)
+      assert.equal("backend", terminal.get_terminal_label(b1))
+      assert.equal("backend  [app-service · bash]", terminal.get_terminal_label(b1, { picker = true }))
+      assert.equal("app-service (bash)", terminal.get_terminal_label(b2))
+
+      -- Renaming b2 to the same custom name deduplicates custom labels
+      terminal.rename_terminal(b2, "backend")
+      assert.equal("backend", terminal.get_terminal_label(b1))
+      assert.equal("backend #2", terminal.get_terminal_label(b2))
+
+      -- Empty/whitespace name resets back to default dir (shell) label
+      terminal.rename_terminal(b1, "   ")
+      terminal.rename_terminal(b2, "")
+      assert.is_nil(terminal.get_terminal_info(b1).custom_name)
+      assert.equal("app-service (bash)", terminal.get_terminal_label(b1))
+      assert.equal("app-service (bash #2)", terminal.get_terminal_label(b2))
+    end)
+
+    it("focus_main_window skips AUX_FILETYPES (including toggleterm) and floating windows", function()
+      assert.is_true(navigation.AUX_FILETYPES.toggleterm)
+      assert.is_true(navigation.AUX_FILETYPES.NvimTree)
+      assert.is_true(navigation.AUX_FILETYPES.qf)
+
+      local main_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.bo[main_buf].buftype = ""
+      vim.bo[main_buf].filetype = "lua"
+      local main_win = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_buf(main_win, main_buf)
+
+      -- Open a toggleterm auxiliary split window
+      vim.cmd "split"
+      local term_win = vim.api.nvim_get_current_win()
+      local term_buf = track_buf(vim.api.nvim_create_buf(false, true))
+      vim.bo[term_buf].filetype = "toggleterm"
+      vim.api.nvim_win_set_buf(term_win, term_buf)
+
+      navigation.focus_main_window()
+      assert.equal(main_win, vim.api.nvim_get_current_win())
+
+      -- Open a floating window and verify focus_main_window returns to main_win
+      local float_buf = track_buf(vim.api.nvim_create_buf(false, true))
+      local float_win = vim.api.nvim_open_win(float_buf, true, {
+        relative = "editor",
+        row = 1,
+        col = 1,
+        width = 20,
+        height = 5,
+      })
+      assert.equal(float_win, vim.api.nvim_get_current_win())
+
+      navigation.focus_main_window()
+      assert.equal(main_win, vim.api.nvim_get_current_win())
+      pcall(vim.api.nvim_win_close, float_win, true)
+    end)
+  end)
+
+  describe("lvim.core.bufferline", function()
+    it("guards invalid bufnr and checks target bufnr buftype in buf_kill", function()
+      assert.has_no.errors(function()
+        bufferline.buf_kill("bd", 999999, true)
+      end)
+
+      local main_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.api.nvim_win_set_buf(0, main_buf)
+      assert.equal("", vim.bo[main_buf].buftype)
+
+      local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      local chan = vim.api.nvim_open_term(term_buf, {})
+      assert.is_true(chan > 0)
+      assert.equal("terminal", vim.bo[term_buf].buftype)
+      -- Keep main_buf as current buffer (buf = 0) while targeting non-current term_buf
+      assert.equal(main_buf, vim.api.nvim_get_current_buf())
+
+      local orig_confirm = vim.fn.confirm
+      local prompts = {}
+      local ok, err = pcall(function()
+        -- Choice 3 (Cancel) must leave term_buf alive
+        vim.fn.confirm = function(msg)
+          prompts[#prompts + 1] = msg
+          return 3
+        end
+        bufferline.buf_kill("bd", term_buf, false)
+        assert.equal(1, #prompts)
+        assert.is_truthy(prompts[1]:find "^Close ")
+        assert.is_true(vim.api.nvim_buf_is_valid(term_buf))
+        assert.is_true(vim.bo[term_buf].buflisted)
+
+        -- Choice 1 (Yes) must force-delete term_buf without affecting main_buf
+        vim.fn.confirm = function(msg)
+          prompts[#prompts + 1] = msg
+          return 1
+        end
+        bufferline.buf_kill("bd", term_buf, false)
+        assert.equal(2, #prompts)
+        assert.is_true(not vim.api.nvim_buf_is_valid(term_buf) or not vim.bo[term_buf].buflisted)
+        assert.equal(main_buf, vim.api.nvim_get_current_buf())
+      end)
+      vim.fn.confirm = orig_confirm
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("uses O(1) single-tab fast path in custom_filter and separates logs across multiple tabs", function()
+      bufferline.config()
+      local custom_filter = lvim.builtin.bufferline.options.custom_filter
+      assert.is_function(custom_filter)
+
+      local code_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.bo[code_buf].filetype = "lua"
+      local log_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.bo[log_buf].filetype = "log"
+      local all_bufs = { code_buf, log_buf }
+
+      -- Single tab: fast path returns true for all buffers without hiding logs
+      assert.equal(1, vim.fn.tabpagenr "$")
+      assert.is_true(custom_filter(code_buf, all_bufs))
+      assert.is_true(custom_filter(log_buf, all_bufs))
+
+      -- Multi-tab with log buffer present: last tab shows only logs, primary tab hides logs
+      vim.cmd "tabnew"
+      assert.equal(2, vim.fn.tabpagenr "$")
+      assert.equal(2, vim.fn.tabpagenr())
+      assert.is_false(custom_filter(code_buf, all_bufs))
+      assert.is_true(custom_filter(log_buf, all_bufs))
+
+      vim.cmd "tabfirst"
+      assert.equal(1, vim.fn.tabpagenr())
+      assert.is_true(custom_filter(code_buf, all_bufs))
+      assert.is_false(custom_filter(log_buf, all_bufs))
+    end)
+  end)
+
+  describe("lvim.core.commands", function()
+    it("QuickFixToggle ignores location list windows (loclist == 1)", function()
+      local function count_qf_and_loc_wins()
+        local qf_count, loc_count = 0, 0
+        for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+          local info = vim.fn.getwininfo(win)[1]
+          if info and info.quickfix == 1 then
+            if info.loclist == 1 then
+              loc_count = loc_count + 1
+            else
+              qf_count = qf_count + 1
+            end
+          end
+        end
+        return qf_count, loc_count
+      end
+
+      vim.fn.setloclist(0, { { text = "loclist entry" } })
+      vim.cmd "lopen"
+      local qf_before, loc_before = count_qf_and_loc_wins()
+      assert.equal(0, qf_before)
+      assert.equal(1, loc_before)
+
+      -- With location list open, toggle_quickfix must open quickfix instead of closing/noop
+      commands.toggle_quickfix()
+      local qf_open, loc_still_open = count_qf_and_loc_wins()
+      assert.equal(1, qf_open)
+      assert.equal(1, loc_still_open)
+
+      -- Toggling again closes quickfix while leaving location list open
+      commands.toggle_quickfix()
+      local qf_closed, loc_after = count_qf_and_loc_wins()
+      assert.equal(0, qf_closed)
+      assert.equal(1, loc_after)
+    end)
+  end)
+
+  describe("lvim.keymappings", function()
+    it("clears mappings safely with short mode names and operator_pending_mode", function()
+      keymappings.load_defaults()
+      assert.are_not.equal("", vim.fn.maparg("]w", "n"))
+
+      assert.has_no.errors(function()
+        keymappings.clear {
+          n = { ["]w"] = true },
+          operator_pending_mode = { ["af"] = true },
+          o = { ["if"] = true },
+        }
+      end)
+      assert.equal("", vim.fn.maparg("]w", "n"))
+
+      -- Restore defaults after clearing
+      keymappings.load_defaults()
+      assert.are_not.equal("", vim.fn.maparg("]w", "n"))
+    end)
+
+    it("has no duplicate <M-S-h>/<M-S-l>, <C-f>, or broken term <C-\\>/<C-n> bindings", function()
+      local defaults = keymappings.get_defaults()
+
+      for mode_name, mappings in pairs(defaults) do
+        assert.is_nil(mappings["<M-S-h>"], "unexpected <M-S-h> in " .. mode_name)
+        assert.is_nil(mappings["<M-S-l>"], "unexpected <M-S-l> in " .. mode_name)
+        assert.is_nil(mappings["<C-f>"], "unexpected <C-f> in " .. mode_name)
+      end
+
+      -- Cross-mode shortcuts live on visual_block_mode ("x"), not visual_mode ("v")
+      for _, mode_name in ipairs { "insert_mode", "normal_mode", "term_mode", "visual_block_mode" } do
+        assert.is_function(defaults[mode_name]["<M-H>"])
+        assert.is_function(defaults[mode_name]["<M-L>"])
+        assert.is_function(defaults[mode_name]["<C-p>"])
+      end
+      assert.is_nil(defaults.visual_mode["<M-H>"])
+      assert.is_nil(defaults.visual_mode["<C-p>"])
+
+      -- Terminal escape mappings do not shadow bare <C-\> or <C-n>
+      assert.is_nil(defaults.term_mode["<C-\\>"])
+      assert.is_nil(defaults.term_mode["<C-n>"])
+      assert.equal("<C-\\><C-N>", defaults.term_mode["<S-Esc>"])
+      assert.equal("<C-\\><C-N>", defaults.term_mode["<C-Esc>"])
+      assert.equal("<C-\\><C-N>", defaults.term_mode["<M-Esc>"])
+    end)
+  end)
+
+  describe("lvim.lsp.providers", function()
+    before_each(function()
+      ensure_lspconfig_rtp()
+    end)
+
+    it("configures marksman with single_file_support and .marksman.toml root detection", function()
+      local marksman = require "lvim.lsp.providers.marksman"
+      assert.is_true(marksman.single_file_support)
+      assert.is_function(marksman.root_dir)
+
+      local tmp_dir = vim.fn.tempname()
+      vim.fn.mkdir(tmp_dir .. "/nested", "p")
+      local md_file = tmp_dir .. "/nested/README.md"
+
+      -- Without .marksman.toml, root_dir returns nil so single-file mode is used
+      assert.is_nil(marksman.root_dir(md_file))
+
+      -- With .marksman.toml present, root_dir resolves the project root
+      local toml_path = tmp_dir .. "/.marksman.toml"
+      vim.fn.writefile({}, toml_path)
+      assert.equal(tmp_dir, marksman.root_dir(md_file))
+
+      vim.fn.delete(tmp_dir, "rf")
+    end)
+
+    it("configures forge_lsp and trace_lsp cleanly without redundant on_attach override", function()
+      local configs = require "lspconfig.configs"
+      local forge_lsp = require "lvim.lsp.providers.forge_lsp"
+      local trace_lsp = require "lvim.lsp.providers.trace_lsp"
+
+      assert.is_nil(forge_lsp.on_attach)
+      assert.same({ "solidity" }, forge_lsp.filetypes)
+      assert.is_table(forge_lsp.cmd)
+      assert.is_function(forge_lsp.root_dir)
+      assert.is_table(configs.forge_lsp)
+
+      assert.is_nil(trace_lsp.on_attach)
+      assert.same({ "evm_trace", "trace" }, trace_lsp.filetypes)
+      assert.is_table(trace_lsp.cmd)
+      assert.is_function(trace_lsp.root_dir)
+      assert.is_table(configs.trace_lsp)
+    end)
+  end)
+end)
