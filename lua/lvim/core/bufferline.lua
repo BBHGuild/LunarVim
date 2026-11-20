@@ -4,38 +4,44 @@ local function is_ft(b, ft)
   return vim.bo[b].filetype == ft
 end
 
+local DIAGNOSTIC_LEVELS = {
+  { key = "error", icon = "Error" },
+  { key = "warning", icon = "Warning" },
+  { key = "info", icon = "Information" },
+}
+
 local function diagnostics_indicator(num, _, diagnostics, _)
-  local result = {}
-  local symbols = {
-    error = lvim.icons.diagnostics.Error,
-    warning = lvim.icons.diagnostics.Warning,
-    info = lvim.icons.diagnostics.Information,
-  }
   if not lvim.use_icons then
     return "(" .. num .. ")"
   end
-  for name, count in pairs(diagnostics) do
-    if symbols[name] and count > 0 then
-      table.insert(result, symbols[name] .. " " .. count)
+  local result = {}
+  local icons = lvim.icons.diagnostics
+  for _, level in ipairs(DIAGNOSTIC_LEVELS) do
+    local count = diagnostics[level.key]
+    if count and count > 0 then
+      result[#result + 1] = icons[level.icon] .. " " .. count
     end
   end
-  result = table.concat(result, " ")
-  return #result > 0 and result or ""
+  return table.concat(result, " ")
 end
 
 local function custom_filter(buf, buf_nums)
-  local logs = vim.tbl_filter(function(b)
-    return is_ft(b, "log")
-  end, buf_nums or {})
-  if vim.tbl_isempty(logs) then
-    return true
-  end
-  local tab_num = vim.fn.tabpagenr()
   local last_tab = vim.fn.tabpagenr "$"
-  local is_log = is_ft(buf, "log")
   if last_tab == 1 then
     return true
   end
+  local has_log = false
+  for _, b in ipairs(buf_nums or {}) do
+    if is_ft(b, "log") then
+      has_log = true
+      break
+    end
+  end
+  if not has_log then
+    return true
+  end
+  local tab_num = vim.fn.tabpagenr()
+  local is_log = is_ft(buf, "log")
   -- only show log buffers in secondary tabs
   return (tab_num == last_tab and is_log) or (tab_num ~= last_tab and not is_log)
 end
@@ -48,84 +54,16 @@ M.config = function()
       normal_mode = {},
     },
     highlights = {
-      fill = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
       background = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
         italic = false,
-      },
-      buffer = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
-      buffer_visible = {
-        bg = { attribute = "bg", highlight = "TabLine" },
       },
       buffer_selected = {
-        bg = { attribute = "bg", highlight = "Normal" },
         bold = true,
         italic = false,
-      },
-      close_button = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
-      close_button_visible = {
-        bg = { attribute = "bg", highlight = "TabLine" },
-      },
-      close_button_selected = {
-        bg = { attribute = "bg", highlight = "Normal" },
-      },
-      indicator_selected = {
-        fg = { attribute = "bg", highlight = "TabLineSel" },
-        bg = { attribute = "bg", highlight = "Normal" },
-      },
-      indicator_visible = {
-        bg = { attribute = "bg", highlight = "TabLine" },
-      },
-      separator = {
-        fg = { attribute = "fg", highlight = "WinSeparator" },
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
-      separator_visible = {
-        fg = { attribute = "fg", highlight = "WinSeparator" },
-        bg = { attribute = "bg", highlight = "TabLine" },
-      },
-      separator_selected = {
-        fg = { attribute = "fg", highlight = "WinSeparator" },
-        bg = { attribute = "bg", highlight = "Normal" },
-      },
-      offset_separator = {
-        fg = { attribute = "fg", highlight = "WinSeparator" },
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
-      modified = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-      },
-      modified_visible = {
-        bg = { attribute = "bg", highlight = "TabLine" },
-      },
-      modified_selected = {
-        bg = { attribute = "bg", highlight = "Normal" },
-      },
-      duplicate = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
-        italic = true,
-      },
-      duplicate_visible = {
-        bg = { attribute = "bg", highlight = "TabLine" },
-        italic = true,
-      },
-      duplicate_selected = {
-        bg = { attribute = "bg", highlight = "Normal" },
-        italic = false,
-      },
-      trunc_marker = {
-        bg = { attribute = "bg", highlight = "TabLineFill" },
       },
     },
     options = {
       themable = true, -- whether or not bufferline highlights can be overridden externally
-      -- style_preset = preset,
       get_element_icon = nil,
       show_duplicate_prefix = true,
       duplicates_across_groups = true,
@@ -156,11 +94,11 @@ M.config = function()
       name_formatter = function(buf) -- buf contains a "name", "path" and "bufnr"
         if buf.bufnr and vim.api.nvim_buf_is_valid(buf.bufnr) then
           if vim.bo[buf.bufnr].buftype == "terminal" or (buf.path and buf.path:match "^term://") then
-            return require("lvim.core.terminal").get_terminal_label(buf.bufnr, { short = true })
+            return require("lvim.core.terminal").get_terminal_label(buf.bufnr)
           end
         end
         -- remove extension from markdown files for example
-        if buf.name:match "%.md" then
+        if buf.name:match "%.md$" then
           return vim.fn.fnamemodify(buf.name, ":t:r")
         end
       end,
@@ -248,8 +186,6 @@ M.setup = function()
   end
 end
 
---stylua: ignore
-
 -- Common kill function for bdelete and bwipeout
 -- credits: based on bbye and nvim-bufdel
 ---@param kill_command? string defaults to "bd"
@@ -267,22 +203,36 @@ function M.buf_kill(kill_command, bufnr, force)
     bufnr = api.nvim_get_current_buf()
   end
 
+  if not api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+
   local bufname = api.nvim_buf_get_name(bufnr)
+  local display_name = bufname ~= "" and bufname or "[No Name]"
 
   if not force then
     local choice
     if bo[bufnr].modified then
-      choice = fn.confirm(fmt([[Save changes to "%s"?]], bufname), "&Yes\n&No\n&Cancel")
+      choice = fn.confirm(fmt([[Save changes to "%s"?]], display_name), "&Yes\n&No\n&Cancel")
       if choice == 1 then
-        vim.api.nvim_buf_call(bufnr, function()
-          vim.cmd("w")
+        if bufname == "" then
+          vim.notify("Buffer has no file name; save aborted", vim.log.levels.WARN)
+          return
+        end
+        local ok, err = pcall(api.nvim_buf_call, bufnr, function()
+          vim.cmd "w"
         end)
+        if not ok then
+          vim.notify("Failed to save buffer: " .. tostring(err), vim.log.levels.ERROR)
+          return
+        end
       elseif choice == 2 then
         force = true
-      else return
+      else
+        return
       end
-    elseif api.nvim_get_option_value("buftype", { buf = 0 }) == "terminal" then
-      choice = fn.confirm(fmt([[Close "%s"?]], bufname), "&Yes\n&No\n&Cancel")
+    elseif bo[bufnr].buftype == "terminal" then
+      choice = fn.confirm(fmt([[Close "%s"?]], display_name), "&Yes\n&No\n&Cancel")
       if choice == 1 then
         force = true
       else
@@ -316,6 +266,7 @@ function M.buf_kill(kill_command, bufnr, force)
         for _, win in ipairs(windows) do
           api.nvim_win_set_buf(win, prev_buffer)
         end
+        break
       end
     end
   end
@@ -323,7 +274,10 @@ function M.buf_kill(kill_command, bufnr, force)
   -- Check if buffer still exists, to ensure the target buffer wasn't killed
   -- due to options like bufhidden=wipe.
   if api.nvim_buf_is_valid(bufnr) and bo[bufnr].buflisted then
-    vim.cmd(string.format("%s %d", kill_command, bufnr))
+    local ok, err = pcall(vim.cmd, fmt("%s %d", kill_command, bufnr))
+    if not ok then
+      vim.notify("Failed to close buffer: " .. tostring(err), vim.log.levels.WARN)
+    end
   end
 end
 

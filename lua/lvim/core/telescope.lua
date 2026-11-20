@@ -11,10 +11,14 @@ local function paste_prompt()
   if not text or text == "" then
     text = vim.fn.getreg '"'
   end
-  text = (text or ""):gsub("[\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  text = vim.trim((text or ""):gsub("[\r\n]+", " "))
   if text ~= "" then
     vim.api.nvim_put({ text }, "c", false, true)
   end
+end
+
+local function format_terminal_ordinal(bufnr, label)
+  return string.format("%d : %s term terminal", bufnr, label)
 end
 
 local function rename_selected_terminal(prompt_bufnr)
@@ -52,8 +56,7 @@ local function rename_selected_terminal(prompt_bufnr)
         if item.bufnr and term_core.get_terminal_info(item.bufnr) then
           local lbl = term_core.get_terminal_label(item.bufnr, { picker = true })
           item.value = lbl
-          item.filename = lbl
-          item.ordinal = string.format("%d : %s term terminal", item.bufnr, lbl)
+          item.ordinal = format_terminal_ordinal(item.bufnr, lbl)
         end
       end
       picker:refresh(nil, { reset_prompt = false })
@@ -61,57 +64,68 @@ local function rename_selected_terminal(prompt_bufnr)
   end)
 end
 
-local function sort_buffers_by_bufferline(a, b)
+local bufferline_pos_cache = nil
+
+local function get_bufferline_positions()
+  if bufferline_pos_cache ~= nil then
+    return bufferline_pos_cache
+  end
+  local pos = {}
   local ok, bl = pcall(require, "bufferline")
   if ok and bl.get_elements then
     local res = bl.get_elements()
     if res and res.elements then
-      local pos = {}
       for idx, elem in ipairs(res.elements) do
         if elem.id then
           pos[elem.id] = idx
         end
       end
-      local pa, pb = pos[a], pos[b]
-      if pa and pb then
-        return pa < pb
-      elseif pa then
-        return true
-      elseif pb then
-        return false
-      end
     end
   end
+  bufferline_pos_cache = pos
+  vim.schedule(function()
+    bufferline_pos_cache = nil
+  end)
+  return pos
+end
+
+local function sort_buffers_by_bufferline(a, b)
+  local pos = get_bufferline_positions()
+  local pa, pb = pos[a], pos[b]
+  if pa and pb then
+    return pa < pb
+  elseif pa then
+    return true
+  elseif pb then
+    return false
+  end
   return a < b
+end
+
+local function make_bottom_layout(width_ratio, no_preview_height_ratio)
+  return {
+    anchor = "S",
+    width = function(_, max_columns, _)
+      return width_ratio >= 1 and max_columns or math.floor(max_columns * width_ratio)
+    end,
+    height = function(self, _, max_lines)
+      if self.previewer then
+        return math.floor(max_lines * 0.45)
+      end
+      return no_preview_height_ratio >= 1 and max_lines or math.floor(max_lines * no_preview_height_ratio)
+    end,
+  }
 end
 
 function M.config()
   local actions = require("lvim.utils.modules").require_on_exported_call "telescope.actions"
   local action_layout = require("lvim.utils.modules").require_on_exported_call "telescope.actions.layout"
-  local file_picker_layout = {
-    anchor = "S",
-    width = function(_, max_columns, _)
-      return math.floor(max_columns * 0.92)
-    end,
-    height = function(self, _, max_lines)
-      if self.previewer then
-        return math.floor(max_lines * 0.45)
-      end
-      return math.floor(max_lines * 0.85)
-    end,
-  }
-  local buffer_picker_layout = {
-    anchor = "S",
-    width = function(_, max_columns, _)
-      return max_columns
-    end,
-    height = function(self, _, max_lines)
-      if self.previewer then
-        return math.floor(max_lines * 0.45)
-      end
-      return max_lines
-    end,
-  }
+  local file_picker_layout = make_bottom_layout(0.92, 0.85)
+  local buffer_picker_layout = make_bottom_layout(1.0, 1.0)
+  local function send_to_qflist(...)
+    actions.smart_send_to_qflist(...)
+    actions.open_qflist(...)
+  end
   lvim.builtin.telescope = {
     ---@usage disable telescope completely [not recommended]
     active = true,
@@ -149,10 +163,7 @@ function M.config()
           ["<C-c>"] = actions.close,
           ["<C-j>"] = actions.cycle_history_next,
           ["<C-k>"] = actions.cycle_history_prev,
-          ["<C-q>"] = function(...)
-            actions.smart_send_to_qflist(...)
-            actions.open_qflist(...)
-          end,
+          ["<C-q>"] = send_to_qflist,
           ["<C-v>"] = paste_prompt,
           ["<C-S-v>"] = paste_prompt,
           ["<M-p>"] = action_layout.toggle_preview,
@@ -166,10 +177,7 @@ function M.config()
           ["<C-Tab>"] = actions.move_selection_next,
           ["<C-S-Tab>"] = actions.move_selection_previous,
           ["<M-p>"] = action_layout.toggle_preview,
-          ["<C-q>"] = function(...)
-            actions.smart_send_to_qflist(...)
-            actions.open_qflist(...)
-          end,
+          ["<C-q>"] = send_to_qflist,
         },
       },
       file_ignore_patterns = {},
@@ -200,29 +208,16 @@ function M.config()
           i = {
             ["<C-d>"] = actions.delete_buffer,
             ["<C-r>"] = rename_selected_terminal,
-            ["<Tab>"] = actions.move_selection_next,
-            ["<S-Tab>"] = actions.move_selection_previous,
-            ["<C-Tab>"] = actions.move_selection_next,
-            ["<C-S-Tab>"] = actions.move_selection_previous,
           },
           n = {
             ["dd"] = actions.delete_buffer,
             ["<BS>"] = actions.delete_buffer,
             ["r"] = rename_selected_terminal,
             ["<C-r>"] = rename_selected_terminal,
-            ["<Tab>"] = actions.move_selection_next,
-            ["<S-Tab>"] = actions.move_selection_previous,
-            ["<C-Tab>"] = actions.move_selection_next,
-            ["<C-S-Tab>"] = actions.move_selection_previous,
           },
         },
       },
-      planets = {
-        show_pluto = true,
-        show_moon = true,
-      },
       git_files = {
-        hidden = true,
         show_untracked = true,
         layout_config = file_picker_layout,
       },
@@ -245,117 +240,101 @@ function M.config()
 end
 
 function M.setup()
-  local previewers = require "telescope.previewers"
-  local sorters = require "telescope.sorters"
-
-  lvim.builtin.telescope = vim.tbl_extend("keep", {
-    file_previewer = previewers.vim_buffer_cat.new,
-    grep_previewer = previewers.vim_buffer_vimgrep.new,
-    qflist_previewer = previewers.vim_buffer_qflist.new,
-    file_sorter = sorters.get_fuzzy_file,
-    generic_sorter = sorters.get_generic_fuzzy_sorter,
-  }, lvim.builtin.telescope)
-
   local telescope = require "telescope"
 
-  local theme = require("telescope.themes")["get_" .. (lvim.builtin.telescope.theme or "")]
+  local setup_opts = vim.tbl_extend("force", {}, lvim.builtin.telescope)
+  local theme = require("telescope.themes")["get_" .. (setup_opts.theme or "")]
   if theme then
-    lvim.builtin.telescope.defaults = theme(lvim.builtin.telescope.defaults)
+    setup_opts.defaults = theme(setup_opts.defaults)
   end
 
-  telescope.setup(lvim.builtin.telescope)
+  telescope.setup(setup_opts)
 
-  -- Format terminal buffers cleanly in Telescope buffers picker
+  -- Format terminal and file buffers cleanly in Telescope buffers picker (reload-safe)
   local make_entry = require "telescope.make_entry"
-  if not make_entry._lvim_term_wrapped then
-    make_entry._lvim_term_wrapped = true
-    local orig_gen_from_buffer = make_entry.gen_from_buffer
-    local entry_display = require "telescope.pickers.entry_display"
-    local utils = require "telescope.utils"
-    local strings = require "plenary.strings"
+  make_entry._lvim_orig_gen_from_buffer = make_entry._lvim_orig_gen_from_buffer or make_entry.gen_from_buffer
+  local orig_gen_from_buffer = make_entry._lvim_orig_gen_from_buffer
+  local entry_display = require "telescope.pickers.entry_display"
+  local utils = require "telescope.utils"
+  local strings = require "plenary.strings"
 
-    make_entry.gen_from_buffer = function(opts)
-      opts = opts or {}
-      local orig_maker = orig_gen_from_buffer(opts)
-      local disable_devicons = opts.disable_devicons
-      local icon_width = 0
-      if not disable_devicons then
-        local icon, _ = utils.get_devicons("fname", disable_devicons)
-        icon_width = strings.strdisplaywidth(icon)
+  make_entry.gen_from_buffer = function(opts)
+    opts = opts or {}
+    local orig_maker = orig_gen_from_buffer(opts)
+    local disable_devicons = opts.disable_devicons
+    local icon_width = 0
+    if not disable_devicons then
+      local icon, _ = utils.get_devicons("fname", disable_devicons)
+      icon_width = strings.strdisplaywidth(icon)
+    end
+    local displayer = entry_display.create {
+      separator = " ",
+      items = {
+        { width = opts.bufnr_width or 2 },
+        { width = 4 },
+        { width = icon_width },
+        { remaining = true },
+      },
+    }
+    local term_icon, term_hl = utils.get_devicons("terminal.zsh", disable_devicons)
+    local term_core = require "lvim.core.terminal"
+
+    return function(entry)
+      local res = orig_maker(entry)
+      if not res then
+        return nil
       end
-      local displayer = entry_display.create {
-        separator = " ",
-        items = {
-          { width = opts.bufnr_width or 2 },
-          { width = 4 },
-          { width = icon_width },
-          { remaining = true },
-        },
-      }
-      local term_icon, term_hl = utils.get_devicons("terminal.zsh", disable_devicons)
-
-      return function(entry)
-        local res = orig_maker(entry)
-        if not res then
-          return nil
+      if term_core.get_terminal_info(res.bufnr) then
+        local label = term_core.get_terminal_label(res.bufnr, { picker = true })
+        res.value = label
+        res.ordinal = format_terminal_ordinal(res.bufnr, label)
+        res.display = function(e)
+          return displayer {
+            { e.bufnr, "TelescopeResultsNumber" },
+            { e.indicator, "TelescopeResultsComment" },
+            { term_icon, term_hl or "TelescopeResultsConstant" },
+            { e.value, "TelescopeResultsFunction" },
+          }
         end
-        local term_core = require "lvim.core.terminal"
-        if term_core.get_terminal_info(res.bufnr) then
-          local label = term_core.get_terminal_label(res.bufnr, { picker = true })
-          res.value = label
-          res.filename = label
-          res.ordinal = string.format("%d : %s term terminal", res.bufnr, label)
+      elseif type(res.path) == "string" and res.path ~= "" and not res.path:match "^%a+://" then
+        local normalized = res.path:gsub("[/\\]+$", "")
+        local parent = vim.fn.fnamemodify(normalized, ":h:t")
+        local tail = vim.fn.fnamemodify(normalized, ":t")
+        if parent ~= "" and parent ~= "." and parent ~= "/" and tail ~= "" then
+          local short_path = parent .. "/" .. tail
+          local icon, hl_group = utils.get_devicons(tail, disable_devicons)
+          local parent_hl = { { { 0, #parent + 1 }, "TelescopeResultsComment" } }
+          local function parent_hl_fn()
+            return parent_hl
+          end
           res.display = function(e)
-            local cur_label = term_core.get_terminal_label(e.bufnr, { picker = true })
             return displayer {
               { e.bufnr, "TelescopeResultsNumber" },
               { e.indicator, "TelescopeResultsComment" },
-              { term_icon, term_hl or "TelescopeResultsConstant" },
-              { cur_label, "TelescopeResultsFunction" },
+              { icon, hl_group },
+              { short_path .. ":" .. e.lnum, parent_hl_fn },
             }
           end
-        elseif type(res.path) == "string" and res.path ~= "" and not res.path:match "^%a+://" then
-          local normalized = res.path:gsub("/+$", "")
-          local parent = vim.fn.fnamemodify(normalized, ":h:t")
-          local tail = vim.fn.fnamemodify(normalized, ":t")
-          if parent ~= "" and parent ~= "." and parent ~= "/" and tail ~= "" then
-            local short_path = parent .. "/" .. tail
-            res.ordinal = string.format("%d : %s", res.bufnr, short_path)
-            res.display = function(e)
-              local icon, hl_group = utils.get_devicons(tail, disable_devicons)
-              local display_text = short_path .. ":" .. e.lnum
-              local parent_len = #parent + 1
-              return displayer {
-                { e.bufnr, "TelescopeResultsNumber" },
-                { e.indicator, "TelescopeResultsComment" },
-                { icon, hl_group },
-                {
-                  display_text,
-                  function()
-                    return { { { 0, parent_len }, "TelescopeResultsComment" } }
-                  end,
-                },
-              }
-            end
-          end
         end
-        return res
       end
+      return res
     end
   end
 
-  -- Collapse newlines when pasting into 1-line prompt buffers (e.g. TelescopePrompt)
-  if vim.paste and not vim._lvim_telescope_paste_wrapped then
-    vim._lvim_telescope_paste_wrapped = true
-    local orig_paste = vim.paste
+  -- Collapse newlines when pasting into TelescopePrompt (respects streaming phases, reload-safe)
+  if vim.paste then
+    vim._lvim_orig_paste = vim._lvim_orig_paste or vim.paste
+    local orig_paste = vim._lvim_orig_paste
     vim.paste = function(lines, phase)
-      if vim.bo.filetype == "TelescopePrompt" or vim.bo.buftype == "prompt" then
-        if type(lines) == "table" then
-          local joined = table.concat(lines, " "):gsub("^%s+", ""):gsub("%s+$", "")
+      if vim.bo.filetype == "TelescopePrompt" and type(lines) == "table" then
+        if phase == -1 then
+          local joined = vim.trim(table.concat(lines, " "))
           if joined == "" then
             return true
           end
           lines = { joined }
+        else
+          lines = { table.concat(lines, " ") }
         end
       end
       return orig_paste(lines, phase)
