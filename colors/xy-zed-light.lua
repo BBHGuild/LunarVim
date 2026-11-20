@@ -1,1 +1,1 @@
-require("xy-zed").load("light")
+require("xy-zed").load "light"

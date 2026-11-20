@@ -1,1 +1,1 @@
-require("xy-zed").load("dark")
+require("xy-zed").load "dark"

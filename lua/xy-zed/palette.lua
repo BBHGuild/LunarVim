@@ -1,9 +1,6 @@
 local M = {}
 
 M.dark = {
-  name = "xy-zed",
-  appearance = "dark",
-
   -- Base
   bg = "#121212",
   bg_dark = "#0a0a0a",
@@ -18,19 +15,16 @@ M.dark = {
 
   fg = "#f7f7f8",
   fg_dark = "#aca8ae",
-  fg_gutter = "#56565e",
+  fg_gutter = "#666670",
   fg_sidebar = "#aca8ae",
-  fg_inactive = "#6b6b73",
+  fg_inactive = "#76767f",
 
   -- Signature XY-Zed Accent (Emerald Green)
   accent = "#7de486",
-  accent_dim = "#7ce184",
 
   border = "#2a2a2a",
   border_highlight = "#7de486",
-
-  dark3 = "#3a3c44",
-  dark5 = "#7de486",
+  indent_guide = "#3a3c44",
 
   -- Syntax Elements
   keyword = "#c678dd",
@@ -55,19 +49,14 @@ M.dark = {
   blue = "#7cc6f8",
   blue1 = "#4788CC",
   blue2 = "#2f81f7",
-  blue5 = "#9cdcfe",
   cyan = "#08e7c5",
   teal = "#10a793",
   magenta = "#c678dd",
-  magenta2 = "#c74cec",
   purple = "#c678dd",
   orange = "#CD9069",
   yellow = "#ffd866",
   green = "#96df71",
-  green1 = "#7ce184",
-  green2 = "#22c942",
   red = "#f82871",
-  red1 = "#FF5858",
 
   -- Diagnostics
   error = "#f82871",
@@ -80,9 +69,6 @@ M.dark = {
   bg_vtext_error = "#2d1a22",
 
   -- Git
-  git_add = "#96df71",
-  git_change = "#fee56c",
-  git_delete = "#f82871",
   gitsigns_add = "#96df71",
   gitsigns_change = "#fee56c",
   gitsigns_delete = "#f82871",
@@ -90,9 +76,6 @@ M.dark = {
   diff_change = "#2a3948",
   diff_delete = "#54051b",
   diff_text = "#395873",
-
-  black = "#0a0a0a",
-  terminal_black = "#1e2025",
 
   -- Terminal ANSI colors
   terminal = {
@@ -116,9 +99,6 @@ M.dark = {
 }
 
 M.light = {
-  name = "xy-zed-light",
-  appearance = "light",
-
   -- Base
   bg = "#fafbfc",
   bg_dark = "#eceef1",
@@ -133,19 +113,16 @@ M.light = {
 
   fg = "#24292f",
   fg_dark = "#57606a",
-  fg_gutter = "#8c959f",
+  fg_gutter = "#737c86",
   fg_sidebar = "#57606a",
-  fg_inactive = "#8c959f",
+  fg_inactive = "#6b747e",
 
   -- Signature XY-Zed Light Accent (Deep Emerald Green)
   accent = "#059669",
-  accent_dim = "#10b981",
 
   border = "#d0d7de",
   border_highlight = "#059669",
-
-  dark3 = "#d0d7de",
-  dark5 = "#059669",
+  indent_guide = "#d0d7de",
 
   -- Syntax Elements
   keyword = "#8250df",
@@ -170,19 +147,14 @@ M.light = {
   blue = "#0a3069",
   blue1 = "#0969da",
   blue2 = "#0550ae",
-  blue5 = "#0969da",
   cyan = "#007a8c",
   teal = "#007a8c",
   magenta = "#8250df",
-  magenta2 = "#a475f9",
   purple = "#8250df",
   orange = "#953800",
   yellow = "#9a6700",
   green = "#1a7f37",
-  green1 = "#059669",
-  green2 = "#1a7f37",
   red = "#cf222e",
-  red1 = "#cf222e",
 
   -- Diagnostics
   error = "#cf222e",
@@ -195,9 +167,6 @@ M.light = {
   bg_vtext_error = "#fde8e8",
 
   -- Git
-  git_add = "#1a7f37",
-  git_change = "#9a6700",
-  git_delete = "#cf222e",
   gitsigns_add = "#1a7f37",
   gitsigns_change = "#9a6700",
   gitsigns_delete = "#cf222e",
@@ -205,9 +174,6 @@ M.light = {
   diff_change = "#ddf4ff",
   diff_delete = "#ffebe9",
   diff_text = "#b6e3ff",
-
-  black = "#24292f",
-  terminal_black = "#6e7781",
 
   -- Terminal ANSI colors
   terminal = {
@@ -235,9 +201,8 @@ function M.get(variant)
     return M.light
   elseif variant == "dark" then
     return M.dark
-  else
-    return vim.o.background == "light" and M.light or M.dark
   end
+  return vim.o.background == "light" and M.light or M.dark
 end
 
 return M

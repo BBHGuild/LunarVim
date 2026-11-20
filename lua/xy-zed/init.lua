@@ -1,6 +1,10 @@
 local M = {}
-local theme = require("xy-zed.theme")
-local palette = require("xy-zed.palette")
+local theme = require "xy-zed.theme"
+local palette = require "xy-zed.palette"
+
+M.config = {
+  variant = nil,
+}
 
 ---Set ANSI terminal colors based on current palette variant
 ---@param c table
@@ -27,60 +31,75 @@ local function set_terminal_colors(c)
   vim.g.terminal_color_15 = term.bright_white
 end
 
+---Build a lualine theme table for the given variant (or active vim.o.background)
+---@param variant? "dark"|"light"
+---@return table
+function M.lualine(variant)
+  local c = palette.get(variant)
+  local bg_b = c.bg_statusline_alt or c.bg_surface
+
+  local function mode(bg)
+    return {
+      a = { fg = c.bg, bg = bg, gui = "bold" },
+      b = { fg = c.fg, bg = bg_b },
+      c = { fg = c.fg_sidebar, bg = c.bg_statusline },
+    }
+  end
+
+  return {
+    normal = mode(c.accent),
+    insert = mode(c.green),
+    visual = mode(c.keyword),
+    command = mode(c.yellow),
+    replace = mode(c.red),
+    terminal = mode(c.cyan),
+    inactive = {
+      a = { fg = c.fg_gutter, bg = c.bg_statusline },
+      b = { fg = c.fg_gutter, bg = c.bg_statusline },
+      c = { fg = c.fg_inactive, bg = c.bg_statusline },
+    },
+  }
+end
+
 ---Load the xy-zed colorscheme
 ---@param variant? "dark"|"light"
 function M.load(variant)
   if vim.g.colors_name then
-    vim.cmd("hi clear")
+    vim.cmd "hi clear"
   end
 
+  local resolved = variant or M.config.variant
   local colors_name
-  if variant == "light" then
+  if resolved == "light" then
     vim.o.background = "light"
-    colors_name = "xy-zed-light"
-  elseif variant == "dark" then
+    colors_name = variant and "xy-zed-light" or "xy-zed"
+  elseif resolved == "dark" then
     vim.o.background = "dark"
-    colors_name = "xy-zed-dark"
+    colors_name = variant and "xy-zed-dark" or "xy-zed"
   else
-    -- If variant unspecified, determine by existing vim.o.background
     colors_name = "xy-zed"
-    variant = vim.o.background == "light" and "light" or "dark"
+    resolved = vim.o.background == "light" and "light" or "dark"
   end
 
-  if vim.fn.exists("syntax_on") then
-    vim.cmd("syntax reset")
+  if vim.fn.exists "syntax_on" == 1 then
+    vim.cmd "syntax reset"
   end
 
   vim.o.termguicolors = true
   vim.g.colors_name = colors_name
 
-  local c = palette.get(variant)
+  local c = palette.get(resolved)
   set_terminal_colors(c)
-  theme.set_highlights(variant)
+  theme.set_highlights(resolved)
 
-  if package.loaded["bufferline.highlights"] and package.loaded["bufferline.config"] then
-    pcall(function()
-      local bl_hl = require("bufferline.highlights")
-      local bl_cfg = require("bufferline.config")
-      bl_hl.reset_icon_hl_cache()
-      bl_hl.set_all(bl_cfg.update_highlights())
-    end)
-  end
-
-  if package.loaded["lualine"] then
-    package.loaded["lualine.themes.xy-zed"] = nil
-    pcall(function()
-      require("lualine").refresh()
-    end)
-  end
+  -- Always invalidate dynamic auto-detect lualine theme so next load reflects active variant
+  package.loaded["lualine.themes.xy-zed"] = nil
 end
 
----Setup function compatible with standard plugin managers
+---Configure xy-zed options without eagerly loading the colorscheme
 ---@param opts? table
 function M.setup(opts)
-  opts = opts or {}
-  local variant = opts.variant or (vim.o.background == "light" and "light" or "dark")
-  M.load(variant)
+  M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 end
 
 return M
