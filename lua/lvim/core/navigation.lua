@@ -1,0 +1,156 @@
+local M = {}
+
+M.AUX_FILETYPES = {
+  NvimTree = true,
+  trouble = true,
+  lir = true,
+  qf = true,
+  Outline = true,
+  toggleterm = true,
+}
+
+local TERM_ESC = vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true)
+local NORMAL_ESC = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+local ESC_MODES = {
+  i = true,
+  v = true,
+  V = true,
+  ["\22"] = true,
+  s = true,
+  S = true,
+  ["\19"] = true,
+}
+
+---Exit insert, terminal, visual, or select mode synchronously
+M.exit_active_mode = function()
+  local mode = vim.api.nvim_get_mode().mode
+  local prefix = mode:sub(1, 1)
+  if prefix == "t" then
+    vim.api.nvim_feedkeys(TERM_ESC, "nx", false)
+  elseif ESC_MODES[prefix] then
+    vim.api.nvim_feedkeys(NORMAL_ESC, "nx", false)
+  end
+end
+
+---Exit active mode and move focus out of floating or auxiliary windows
+M.focus_main_window = function()
+  M.exit_active_mode()
+  local cur_win = vim.api.nvim_get_current_win()
+  local cur_cfg = vim.api.nvim_win_get_config(cur_win)
+  local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
+  if cur_cfg.relative == "" and not M.AUX_FILETYPES[cur_ft] then
+    return
+  end
+
+  local fallback_win = nil
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local cfg = vim.api.nvim_win_get_config(win)
+    local buf = vim.api.nvim_win_get_buf(win)
+    local ft = vim.bo[buf].filetype
+    if cfg.relative == "" and not M.AUX_FILETYPES[ft] then
+      if vim.bo[buf].buftype == "" then
+        vim.api.nvim_set_current_win(win)
+        return
+      end
+      fallback_win = fallback_win or win
+    end
+  end
+
+  if fallback_win then
+    vim.api.nvim_set_current_win(fallback_win)
+  end
+end
+
+local function with_telescope(fn)
+  local ok, builtin = pcall(require, "telescope.builtin")
+  if not ok then
+    vim.notify("Telescope is not available", vim.log.levels.WARN)
+    return
+  end
+  M.focus_main_window()
+  fn(builtin)
+end
+
+---Open the Telescope buffer picker from an active editing window
+M.open_buffer_picker = function()
+  with_telescope(function(builtin)
+    builtin.buffers()
+  end)
+end
+
+---Toggle NvimTree file explorer from any mode
+M.toggle_explorer = function()
+  M.exit_active_mode()
+  if vim.fn.exists ":NvimTreeToggle" == 2 then
+    vim.cmd "NvimTreeToggle"
+  else
+    vim.notify("NvimTree is not available", vim.log.levels.WARN)
+  end
+end
+
+---Open Telescope project file finder from an active editing window
+M.find_files = function()
+  with_telescope(function()
+    require("lvim.core.telescope.custom-finders").find_project_files()
+  end)
+end
+
+---Open Telescope live grep from an active editing window
+M.live_grep = function()
+  with_telescope(function(builtin)
+    builtin.live_grep()
+  end)
+end
+
+---Open Telescope recent files picker from an active editing window
+M.recent_files = function()
+  with_telescope(function(builtin)
+    builtin.oldfiles()
+  end)
+end
+
+---Toggle Lazygit floating terminal from any mode
+M.toggle_lazygit = function()
+  M.exit_active_mode()
+  require("lvim.core.terminal").lazygit_toggle()
+end
+
+---Cycle to next/previous buffer via bufferline with native fallback
+---@param direction "next"|"prev"
+M.cycle_buffer = function(direction)
+  if direction == "prev" then
+    if not pcall(vim.cmd, "BufferLineCyclePrev") then
+      vim.cmd "bprevious"
+    end
+  else
+    if not pcall(vim.cmd, "BufferLineCycleNext") then
+      vim.cmd "bnext"
+    end
+  end
+end
+
+---Reorder current buffer in bufferline if available
+---@param direction "next"|"prev"
+M.move_buffer = function(direction)
+  local cmd = direction == "prev" and "BufferLineMovePrev" or "BufferLineMoveNext"
+  if vim.fn.exists(":" .. cmd) == 2 then
+    pcall(vim.cmd, cmd)
+  end
+end
+
+---Open the leader Which-Key menu from any mode (e.g. inside terminal/insert)
+M.open_leader_menu = function()
+  M.exit_active_mode()
+  local leader = vim.g.mapleader
+  if not leader or leader == "" then
+    leader = " "
+  end
+  vim.schedule(function()
+    local ok, wk = pcall(require, "which-key")
+    if ok then
+      wk.show(leader, { mode = "n", auto = true })
+    end
+  end)
+end
+
+return M
