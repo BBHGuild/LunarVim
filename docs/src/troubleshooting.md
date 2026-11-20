@@ -19,9 +19,9 @@ Run these inside LunarVim to inspect system and editor state:
 
 | Component | Path | Description |
 | :--- | :--- | :--- |
-| **LunarVim Core Log** | `~/.local/state/nvim/lvim.log` (or `~/.cache/lvim/log/lvim.log`) | Internal LunarVim logs and bootstrap errors |
-| **LSP Log** | `~/.local/state/nvim/lsp.log` | Communication between Neovim and LSP servers |
-| **Mason Binaries** | `~/.local/share/lunarvim/mason/bin` | Installed language server and debugger binaries |
+| **LunarVim Core Log** | `~/.cache/lvim/lvim.log` (`$LUNARVIM_CACHE_DIR/lvim.log`) | Internal LunarVim logs and bootstrap errors |
+| **LSP Log** | `~/.local/state/lvim/lsp.log` (`vim.lsp.get_log_path()`) | Communication between Neovim and LSP servers |
+| **Mason Binaries** | `~/.local/share/lvim/mason/bin` (`stdpath("data")/mason/bin`) | Installed language server and debugger binaries |
 
 To open the default log directly from Which-Key:
 ```text
@@ -85,7 +85,8 @@ And verify that `$TERM` inside your terminal is set to `xterm-256color` or `tmux
 If using LunarVim inside Antigravity 2.0, standard `<C-j>` (Toggle Terminal), `<C-k>` (Conversation Picker), and `<C-l>` (Focus Input) are intercepted by the host IDE. 
 
 Use the conflict-free navigation alternatives:
-- **Window Navigation**: `<leader>W` menu in Which-Key, or native `<C-w>h/j/k/l/w`, or `[w` / `]w`.
-- **Buffer Navigation**: `<S-l>` / `<S-h>` or `[b` / `]b` or `<leader>bn` / `<leader>bb`.
+- **Window Navigation**: `<leader>W` menu in Which-Key, native `<C-w>h/j/k/l/w`, or `[w` / `]w`.
+- **Buffer Navigation**: `<S-l>` / `<S-h>`, `[b` / `]b`, `<C-Tab>` buffer picker, `<M-H>` / `<M-L>` reorder, or `<leader>bn` / `<leader>bb`.
+- **Cross-Mode Shortcuts**: `<C-e>` explorer, `<C-p>` find files, `<M-f>` recent files, `<C-s>` live grep, `<C-g>` lazygit, `<M-Space>` leader menu.
 - **Insert Mode Escape**: Press `jj` to escape insert mode instantly.
-- **Reload Config**: Press `<leader>r`.
+- **Reload Config**: Press `<leader>r` or `<leader>R`.

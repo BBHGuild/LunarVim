@@ -31,11 +31,11 @@ lvim.colorscheme = "xy-zed"
 lvim.colorscheme = "xy-zed-dark"
 -- lvim.colorscheme = "xy-zed-light"
 
--- Match statusline to xy-zed theme
+-- Optional: explicitly pin statusline theme (by default Lualine follows lvim.colorscheme)
 lvim.builtin.lualine.options.theme = "xy-zed"
 ```
 
-You can test installed colorschemes interactively by pressing `<leader>sc` (Telescope colorschemes) or `<leader>sp` (with real-time live preview).
+You can test installed colorschemes interactively with live preview by pressing `<leader>sc` (Telescope colorschemes).
 
 ### Transparent Backgrounds
 To make window backgrounds transparent:

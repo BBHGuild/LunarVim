@@ -17,11 +17,13 @@ lvim.leader = "space"
 ## Standard Neovim Mappings (`lvim.keys`)
 
 Mappings are organized by mode table:
-- `lvim.keys.normal_mode`
-- `lvim.keys.insert_mode`
-- `lvim.keys.visual_mode`
-- `lvim.keys.term_mode`
-- `lvim.keys.command_mode`
+- `lvim.keys.normal_mode` (`n`)
+- `lvim.keys.insert_mode` (`i`)
+- `lvim.keys.visual_mode` (`v`)
+- `lvim.keys.visual_block_mode` (`x`)
+- `lvim.keys.term_mode` (`t`)
+- `lvim.keys.command_mode` (`c`)
+- `lvim.keys.operator_pending_mode` (`o`)
 
 ### Adding Mappings
 ```lua
@@ -74,14 +76,15 @@ lvim.builtin.which_key.mappings["r"] = {
 
 ### Adding Nested Submenus
 ```lua
+-- Example submenu (requires installing folke/trouble.nvim v3 in lvim.plugins)
 lvim.builtin.which_key.mappings["t"] = {
   name = "Diagnostics & Trouble",
-  t = { "<cmd>TroubleToggle<cr>", "Toggle Trouble" },
-  w = { "<cmd>TroubleToggle workspace_diagnostics<cr>", "Workspace Diagnostics" },
-  d = { "<cmd>TroubleToggle document_diagnostics<cr>", "Document Diagnostics" },
-  q = { "<cmd>TroubleToggle quickfix<cr>", "QuickFix" },
-  l = { "<cmd>TroubleToggle loclist<cr>", "LocationList" },
-  r = { "<cmd>TroubleToggle lsp_references<cr>", "LSP References" },
+  t = { "<cmd>Trouble diagnostics toggle<cr>", "Workspace Diagnostics" },
+  d = { "<cmd>Trouble diagnostics toggle filter.buf=0<cr>", "Buffer Diagnostics" },
+  s = { "<cmd>Trouble symbols toggle focus=false<cr>", "Symbols" },
+  q = { "<cmd>Trouble qflist toggle<cr>", "QuickFix" },
+  l = { "<cmd>Trouble loclist toggle<cr>", "LocationList" },
+  r = { "<cmd>Trouble lsp toggle focus=false<cr>", "LSP Definitions / References" },
 }
 ```
 

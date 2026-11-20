@@ -57,16 +57,15 @@ vim.keymap.set("n", "<leader>ct", "<cmd>!cargo test<CR>", {
 
 LunarVim uses `ftplugin` files to lazy-load LSP configurations on demand.
 
-For example, our built-in Foundry Solidity integration initializes in `ftplugin/solidity.lua`:
+For example, LunarVim's built-in Foundry Solidity integration initializes in `ftplugin/solidity.lua`:
 
 ```lua
 -- ftplugin/solidity.lua
-local status_ok, forge_lsp = pcall(require, "lvim.lsp.providers.forge_lsp")
-if not status_ok then
+if vim.bo.buftype ~= "" or vim.api.nvim_buf_get_name(0) == "" then
   return
 end
 
-forge_lsp.setup()
+require("lvim.lsp.manager").setup "forge_lsp"
 ```
 
 This ensures that the language server and buffer listeners only initialize when a Solidity file is actively opened.

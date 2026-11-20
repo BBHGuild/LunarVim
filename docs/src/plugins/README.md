@@ -28,14 +28,12 @@ lvim.plugins = {
   {
     "folke/trouble.nvim",
     dependencies = { "nvim-tree/nvim-web-devicons" },
-    opts = {
-      use_diagnostic_signs = true,
-    },
+    opts = {},
   },
 }
 ```
 
-After modifying `lvim.plugins`, press `<leader>r` (or execute `:LvimReload`) to synchronize plugins automatically.
+After modifying `lvim.plugins`, press `<leader>r` / `<leader>R` (or execute `:LvimReload`) to synchronize plugins automatically.
 
 ---
 
@@ -47,6 +45,7 @@ LunarVim includes interactive Lazy commands accessible from the command line or 
 | :--- | :--- | :--- |
 | `<leader>pi` | `:Lazy install` | Install missing plugins |
 | `<leader>ps` | `:Lazy sync` | Synchronize and update all plugins |
+| `<leader>pS` | `:Lazy home` | Show plugin status dashboard |
 | `<leader>pc` | `:Lazy clean` | Remove uninstalled plugins from disk |
 | `<leader>pu` | `:Lazy update` | Check and pull updates |
 | `<leader>pp` | `:Lazy profile` | Profile startup times per plugin |
@@ -63,9 +62,12 @@ LunarVim exposes configuration options for all out-of-the-box core plugins throu
 lvim.builtin.telescope.defaults.layout_config.width = 0.90
 lvim.builtin.telescope.defaults.layout_config.preview_cutoff = 80
 
--- Adjust nvim-tree view options
-lvim.builtin.nvimtree.setup.view.side = "left"
-lvim.builtin.nvimtree.setup.view.width = 30
+-- Adjust nvim-tree view options (docks at "bottom" with height 15 by default)
+lvim.builtin.nvimtree.setup.view.side = "bottom"
+lvim.builtin.nvimtree.setup.view.height = 15
+-- Or switch to a traditional sidebar:
+-- lvim.builtin.nvimtree.setup.view.side = "left"
+-- lvim.builtin.nvimtree.setup.view.width = 30
 
 -- Adjust autocompletion keyword length
 lvim.builtin.cmp.completion.keyword_length = 2

@@ -23,10 +23,10 @@ External LSP binaries, debug adapters, linters, and formatters are managed nativ
 ## Language Support Highlights
 
 LunarVim provides first-class support for modern stacks:
-- **[Solidity & EVM](solidity.md)**: Native Foundry `forge lsp` integration, `trace-lsp`, compile error diagnostics, and formatter support.
+- **[Solidity & EVM](solidity.md)**: Native Foundry `forge lsp` integration, `trace-lsp`, `evm_trace` Tree-sitter highlighting, and formatter support.
 - **[Rust](rust.md)**: High-speed `rust-analyzer` integration, `rustfmt`, and `codelldb` debugging.
 - **[Python](python.md)**: `pyright`, `black`, `isort`, `flake8`, and `debugpy`.
-- **[TypeScript & JavaScript](typescript.md)**: `tsserver` / `ts_ls`, `prettier`, `eslint_d`.
+- **[TypeScript & JavaScript](typescript.md)**: `ts_ls`, `prettier`, `eslint_d`.
 - **[Go](go.md)**: `gopls`, `gofumpt`, `golangci-lint`, and `delve`.
 - **[Lua](lua.md)**: `lua_ls` with full Neovim API type annotations, `stylua`.
 - **[C / C++](c_cpp.md)**: `clangd`, `clang-format`, and `codelldb`.

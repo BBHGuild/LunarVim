@@ -29,9 +29,9 @@ vim.opt.sidescrolloff = 8      -- Minimal columns to keep to left and right
 vim.opt.wrap = false           -- Prevent line wrapping
 vim.opt.cmdheight = 1          -- Neovim command bar height
 
--- Treesitter-based folding
+-- Treesitter-based folding (Neovim 0.10+)
 vim.opt.foldmethod = "expr"
-vim.opt.foldexpr = "nvim_treesitter#foldexpr()"
+vim.opt.foldexpr = "v:lua.vim.treesitter.foldexpr()"
 vim.opt.foldlevel = 99         -- Start with all folds open
 ```
 

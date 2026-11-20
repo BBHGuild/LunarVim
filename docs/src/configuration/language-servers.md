@@ -64,27 +64,33 @@ require("lvim.lsp.manager").setup("lua_ls", opts)
 
 ## Custom LSP Providers (e.g., Foundry `forge lsp`)
 
-When a language tool provides its own built-in LSP (such as Foundry's `forge lsp` for Solidity), you can bypass Mason entirely and wire the command directly using `vim.lsp.start`:
+When a language tool provides its own built-in LSP (such as Foundry's `forge lsp` for Solidity), you can register a provider under `lua/lvim/lsp/providers/` (or start it directly using `vim.lsp.start` in a custom `ftplugin`):
 
 ```lua
--- In ftplugin/solidity.lua
+-- Example custom ftplugin using vim.lsp.start directly
 local root_dir = vim.fs.root(0, { "foundry.toml", "remappings.txt", ".git" })
 if root_dir then
   vim.lsp.start({
     name = "forge-lsp",
     cmd = { "forge", "lsp", "--stdio" },
     root_dir = root_dir,
-    capabilities = require("lvim.lsp").get_common_capabilities(),
+    capabilities = require("lvim.lsp").common_capabilities(),
   })
 end
 ```
 
 ---
 
+## Markdown (`marksman`) Single-File Mode
+
+`markdown` is included in `lvim.lsp.automatic_configuration.skipped_filetypes` to prevent auto-generated templates from attaching competing markdown servers. Instead, LunarVim ships `ftplugin/markdown.lua` paired with `lua/lvim/lsp/providers/marksman.lua`, which starts `marksman` in fast single-file mode by default and only enters workspace/folder mode when a `.marksman.toml` file is present. This avoids crawling large monorepos while keeping outline/document symbols responsive.
+
+---
+
 ## Diagnostics & Inspection
 
 - `:LspInfo` — Displays attached LSP clients for the current buffer, root directory, and capabilities.
-- `:LspLog` — Opens the active LSP log file (`~/.local/state/nvim/lsp.log`).
+- `:LspLog` — Opens the active LSP log file (`~/.local/state/lvim/lsp.log`, or `vim.lsp.get_log_path()`).
 - `:checkhealth vim.lsp` — Runs Neovim's automated health checks for the LSP subsystem.
 - `<leader>la` — Show available code actions.
 - `<leader>lf` — Format current document.

@@ -18,7 +18,7 @@ A protocol connecting Neovim to interactive debugging engines via `nvim-dap` and
 A concrete syntax tree parser generator (`tree-sitter`) embedded into Neovim via `nvim-treesitter`. Unlike regex-based highlighting, Treesitter parses actual abstract syntax trees in real time as code is typed, powering context-aware syntax highlighting, accurate indentation, code folding, and structural text objects.
 
 ### Mason
-A package manager (`mason.nvim`) running inside Neovim that automates downloading, installing, and updating external third-party binaries, including LSP servers, DAP debuggers, linters, and formatters into `~/.local/share/lunarvim/mason/bin`.
+A package manager (`mason.nvim`) running inside Neovim that automates downloading, installing, and updating external third-party binaries, including LSP servers, DAP debuggers, linters, and formatters into `~/.local/share/lvim/mason/bin` (`stdpath("data")/mason/bin`).
 
 ### Null-ls / None-ls
 A bridge plugin (`none-ls.nvim`) that wraps command-line utilities (such as `black`, `prettier`, `eslint`, `stylua`) and exposes them to Neovim as standard LSP servers, providing unified formatting, diagnostics, and code actions.

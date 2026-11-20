@@ -35,7 +35,8 @@ lvim.colorscheme = "lunar"
 -- Configure built-in plugins
 lvim.builtin.alpha.active = true
 lvim.builtin.terminal.active = true
-lvim.builtin.nvimtree.setup.view.side = "left"
+-- NvimTree docks at "bottom" by default; switch to "left" or "right" for a sidebar
+lvim.builtin.nvimtree.setup.view.side = "bottom"
 
 -- Add community plugins
 lvim.plugins = {
@@ -48,7 +49,7 @@ lvim.plugins = {
 ## Reloading Configuration
 
 You can reload your configuration without restarting Neovim:
-1. Press `<leader>r` in normal mode.
+1. Press `<leader>r` (or `<leader>R`) in normal mode.
 2. Or run the `:LvimReload` command.
 
 When reloaded, LunarVim re-evaluates `config.lua`, re-applies keybindings, and syncs Lazy.nvim plugins.

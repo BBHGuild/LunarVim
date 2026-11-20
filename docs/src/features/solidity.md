@@ -14,14 +14,14 @@ Instead of relying on fragile external npm packages (such as `solidity-ls` or `n
 - **Position Encoding**: Fully compatible with Neovim 0.10+ and 0.11+ UTF-8/UTF-16 position encodings without telescope deprecation warnings.
 
 ### How It Works
-When opening any `.sol` file inside a Foundry repository, LunarVim automatically detects the project root and starts `forge lsp`:
+When opening any `.sol` file inside a Foundry (or Hardhat) repository, LunarVim automatically detects the project root and starts `forge lsp`:
 
 ```lua
 -- Handled automatically via ftplugin/solidity.lua
-require("lvim.lsp.providers.forge_lsp").setup()
+require("lvim.lsp.manager").setup "forge_lsp"
 ```
 
-If `forge` is not installed on your system PATH, LunarVim warns you to install Foundry:
+LunarVim looks for `forge` on your `PATH`, with fallbacks to `~/.foundry/bin/forge` and `~/.cargo/bin/forge`. If `forge` is not installed yet, install Foundry with:
 ```bash
 curl -L https://foundry.paradigm.xyz | bash
 foundryup
@@ -29,50 +29,17 @@ foundryup
 
 ---
 
-## EVM Trace LSP & Trace Generation
+## EVM Trace LSP & Syntax Highlighting
 
-### Running Tests & Generating Traces (`:ForgeTraceMethod`)
+LunarVim includes built-in support for inspecting EVM execution traces (`.trace`, `.traces`, and `*.sol.trace` files):
 
-LunarVim includes an integrated task runner replicating the Zed trace pipeline:
-- **Command**: `:ForgeTraceMethod`
-- **Keybindings**: `<leader>tt` or `<leader>tr`
+- **Automatic Filetype Detection**: Files matching `*.trace`, `*.traces`, and `*.sol.trace` are automatically detected as filetype `evm_trace`.
+- **Built-in `trace_lsp` Provider**: Opening an `evm_trace` buffer automatically triggers `ftplugin/evm_trace.lua` (`require("lvim.lsp.manager").setup "trace_lsp"`), launching `trace-lsp --stdio` (checking `PATH` and `~/.cargo/bin/trace-lsp`) using `.git` or `foundry.toml` as the project root.
+- **Tree-sitter Highlighting**: Built-in Tree-sitter queries (`queries/evm_trace/highlights.scm`) colorize call depth, gas usage, opcodes, revert reasons, addresses, and event logs when the `evm_trace` parser is installed.
 
-When your cursor is positioned inside or hovering over any test function (e.g., `test_deposit()`):
-1. **Context Detection**: Uses Treesitter AST to extract the active test method and enclosing contract name.
-2. **Execution**: Sources `.env` (if present) and runs:
-   ```bash
-   forge test --mp <file> --mc <contract> --mt <test_method> -vvvvv --decode-internal 2>&1 | tee <test_dir>/tx-trace-test.trace
-   ```
-3. **Clipboard Sync**: Copies the test function name to your system clipboard (`+` register / `wl-copy`).
-4. **Buffer Navigation**: Creates `tx-trace-test.trace` directly in the test file's folder and automatically opens it in LunarVim for immediate inspection.
+### Rounded Hover & Signature Help Popups (`K` / `gs`)
 
-### High-Contrast Hover Popups (`K`)
-
-Hover popups (`K` on any function, contract, or trace call) are rendered with:
-- **Rounded Emerald Borders**: Styled with the theme's accent color (`#7de486` in Dark, `#059669` in Light) so the popup boundary is clearly delineated.
-- **Solid Window Background**: Floating window uses a distinct background (`#1b1b1b` / `#ffffff`) to ensure popup text never blends into the underlying buffer.
-
----
-
-## Bottom Symbol Outline Dock
-
-Press **`<leader>O`** or **`Alt-o`** to toggle a bottom-docked hierarchical symbol outline panel powered by Trouble. Toggling the dock **automatically focuses the cursor inside the symbol outline** (`focus = true`).
-
-- **Smart Quit (`<Space>q` / `q`)**: Pressing `q` or `<Space>q` inside the symbol outline closes the dock and returns focus cleanly to the main editor. Pressing `<Space>q` in the last open code editor window automatically closes auxiliary sidebars/docks and exits LunarVim cleanly instead of leaving orphaned panels open.
-
-### Tree-sitter Syntax Highlighting & Formatting
-- **Tree-sitter Syntax Highlighted**: Each outline row is parsed through the active buffer's Tree-sitter grammar (`{text:ts}`), providing full keyword, type, contract, and argument colorization directly in the symbol dock.
-- **De-duplicated Labels**: Eliminates redundant duplicate function names by cleanly showing the syntax-highlighted call signature and parameters without repeat identifier prefixes.
-
-### Sibling Tree Folding Controls
-When the symbol outline dock is focused:
-- **`s`**: **Accordion / Solo Toggle** — opens the current symbol and collapses all its sibling trees.
-- **`C`**: **Collapse Siblings** — collapses all sibling trees at the current hierarchy level.
-- **`S`**: **Expand Siblings** — expands all sibling trees at the current hierarchy level.
-- **`E`**: **Recursive Expand** — recursively expands all sibling trees and sub-children.
-- **`h`** / **`l`**: Close / open the selected node.
-- **`<Tab>`** / **`<Space>`** / **`o`**: Toggle fold open/closed.
-- **`zM`** / **`zR`**: Collapse all / expand all symbols across the entire file.
+LSP hover (`K`) and signature help (`gs`) popups are configured with rounded borders (`border = "rounded"`) and inherit floating window colors from the active colorscheme (such as emerald accent borders and elevated float backgrounds in `xy-zed` dark and light themes).
 
 ---
 

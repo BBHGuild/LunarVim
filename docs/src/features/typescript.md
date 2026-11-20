@@ -4,9 +4,9 @@ LunarVim includes comprehensive support for JavaScript, TypeScript, JSX, and TSX
 
 ---
 
-## Language Server (`ts_ls` / `tsserver`)
+## Language Server (`ts_ls`)
 
-LunarVim automatically provisions TypeScript language services.
+LunarVim automatically provisions TypeScript language services via `ts_ls` (which replaced the legacy `tsserver` server name in `nvim-lspconfig`).
 
 To configure compiler preferences, create `~/.config/lvim/ftplugin/typescript.lua`:
 

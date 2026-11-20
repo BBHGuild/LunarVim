@@ -12,7 +12,7 @@ LunarVim includes a carefully curated, optimized suite of core plugins configure
 | **plenary.nvim** | `nvim-lua/plenary.nvim` | Essential utility library (asynchronous I/O, path manipulation, jobs) |
 | **structlog.nvim** | `Tastyep/structlog.nvim` | Structured, leveled logging system for LunarVim internals (`:LvimLog`) |
 | **mason.nvim** | `mason-org/mason.nvim` | In-editor package manager for LSP servers, DAP debuggers, linters, and formatters |
-| **mason-lspconfig.nvim** | `williamboman/mason-lspconfig.nvim` | Seamless bridge between Mason and `nvim-lspconfig` |
+| **mason-lspconfig.nvim** | `mason-org/mason-lspconfig.nvim` | Seamless bridge between Mason and `nvim-lspconfig` |
 
 ---
 
@@ -24,6 +24,7 @@ LunarVim includes a carefully curated, optimized suite of core plugins configure
 | **none-ls.nvim** | `nvimtools/none-ls.nvim` | Injects external linters and formatters as standard LSP diagnostics and code actions |
 | **nlsp-settings.nvim** | `tamago324/nlsp-settings.nvim` | Allows persistent LSP configuration via JSON/YAML files |
 | **schemastore.nvim** | `b0o/schemastore.nvim` | JSON and YAML schema catalog integration for `jsonls` and `yamlls` |
+| **neodev.nvim** | `folke/neodev.nvim` | Neovim Lua API type definitions and completion support for `lua_ls` |
 | **nvim-treesitter** | `nvim-treesitter/nvim-treesitter` | Incremental syntax tree parsing for precise highlighting, folding, and indentation |
 | **nvim-ts-context-commentstring** | `JoosepAlviste/nvim-ts-context-commentstring` | Context-aware commenting inside embedded languages (e.g. JSX in JS, HTML in Vue) |
 
@@ -35,7 +36,8 @@ LunarVim includes a carefully curated, optimized suite of core plugins configure
 | :--- | :--- | :--- |
 | **telescope.nvim** | `nvim-telescope/telescope.nvim` | Highly extensible fuzzy finder for files, live grep, buffers, git commits, and symbols |
 | **telescope-fzf-native.nvim** | `nvim-telescope/telescope-fzf-native.nvim` | C-based compiled FZF sorter for high-performance fuzzy finding |
-| **nvim-tree.lua** | `nvim-tree/nvim-tree.lua` | Fast, customizable file explorer sidebar with git status badges |
+| **nvim-tree.lua** | `nvim-tree/nvim-tree.lua` | Fast, customizable file explorer panel (docked at the bottom by default) with git status badges |
+| **lir.nvim** | `tamago324/lir.nvim` | Minimalist directory file explorer buffer |
 | **project.nvim** | `ahmedkhalf/project.nvim` | Automatically detects project roots using pattern matching (`.git`, `Makefile`, etc.) |
 
 ---
@@ -48,6 +50,7 @@ LunarVim includes a carefully curated, optimized suite of core plugins configure
 | **cmp-nvim-lsp** | `hrsh7th/cmp-nvim-lsp` | LSP source for `nvim-cmp` |
 | **cmp-buffer** | `hrsh7th/cmp-buffer` | Buffer words source for `nvim-cmp` |
 | **cmp-path** | `hrsh7th/cmp-path` | Filesystem paths source for `nvim-cmp` |
+| **cmp-cmdline** | `hrsh7th/cmp-cmdline` | Optional command-line completion source for `nvim-cmp` |
 | **cmp_luasnip** | `saadparwaiz1/cmp_luasnip` | LuaSnip integration source for `nvim-cmp` |
 | **LuaSnip** | `L3MON4D3/LuaSnip` | Feature-rich snippet engine supporting dynamic nodes and transformations |
 | **friendly-snippets** | `rafamadriz/friendly-snippets` | Preconfigured snippet catalog covering dozens of programming languages |
@@ -60,13 +63,17 @@ LunarVim includes a carefully curated, optimized suite of core plugins configure
 | :--- | :--- | :--- |
 | **which-key.nvim** | `folke/which-key.nvim` | Interactive popup displaying available keybindings as you type |
 | **lualine.nvim** | `nvim-lualine/lualine.nvim` | Blazing-fast statusline with modular components |
-| **bufferline.nvim** | `akinsho/bufferline.nvim` | Snappy tab bar showing open buffers with close buttons and diagnostic icons |
+| **bufferline.nvim** | `akinsho/bufferline.nvim` | Snappy tab bar showing open buffers and terminal labels with close buttons and diagnostic icons |
 | **nvim-web-devicons** | `nvim-tree/nvim-web-devicons` | Filetype and folder icons used across NvimTree, Telescope, and Bufferline |
 | **alpha-nvim** | `goolord/alpha-nvim` | Fast, customizable startup dashboard and greeter |
 | **toggleterm.nvim** | `akinsho/toggleterm.nvim` | Multiple floating or split terminal management |
 | **nvim-navic** | `SmiteshP/nvim-navic` | Breadcrumb code context indicator in the winbar showing current function/class |
 | **indent-blankline.nvim** | `lukas-reineke/indent-blankline.nvim` | Indentation guides for visual clarity |
 | **vim-illuminate** | `RRethy/vim-illuminate` | Automatically highlights other occurrences of the word or symbol under the cursor |
+| **Comment.nvim** | `numToStr/Comment.nvim` | Smart linewise and blockwise commenting with Treesitter integration |
+| **nvim-autopairs** | `windwp/nvim-autopairs` | Automatic bracket and quote pairing integrated with Treesitter and `nvim-cmp` |
+| **bigfile.nvim** | `lunarvim/bigfile.nvim` | Disables heavy editor features automatically on very large files for fast loading |
+| **lunar.nvim / tokyonight.nvim / onedarker.nvim** | `lunarvim/lunar.nvim`, `folke/tokyonight.nvim`, `lunarvim/onedarker.nvim` | Bundled colorscheme plugins (alongside the built-in `xy-zed` theme) |
 
 ---
 
