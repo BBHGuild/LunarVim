@@ -48,11 +48,79 @@ M.config = function()
       normal_mode = {},
     },
     highlights = {
+      fill = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
       background = {
-        italic = true,
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+        italic = false,
+      },
+      buffer = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
+      buffer_visible = {
+        bg = { attribute = "bg", highlight = "TabLine" },
       },
       buffer_selected = {
+        bg = { attribute = "bg", highlight = "Normal" },
         bold = true,
+        italic = false,
+      },
+      close_button = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
+      close_button_visible = {
+        bg = { attribute = "bg", highlight = "TabLine" },
+      },
+      close_button_selected = {
+        bg = { attribute = "bg", highlight = "Normal" },
+      },
+      indicator_selected = {
+        fg = { attribute = "bg", highlight = "TabLineSel" },
+        bg = { attribute = "bg", highlight = "Normal" },
+      },
+      indicator_visible = {
+        bg = { attribute = "bg", highlight = "TabLine" },
+      },
+      separator = {
+        fg = { attribute = "fg", highlight = "WinSeparator" },
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
+      separator_visible = {
+        fg = { attribute = "fg", highlight = "WinSeparator" },
+        bg = { attribute = "bg", highlight = "TabLine" },
+      },
+      separator_selected = {
+        fg = { attribute = "fg", highlight = "WinSeparator" },
+        bg = { attribute = "bg", highlight = "Normal" },
+      },
+      offset_separator = {
+        fg = { attribute = "fg", highlight = "WinSeparator" },
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
+      modified = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+      },
+      modified_visible = {
+        bg = { attribute = "bg", highlight = "TabLine" },
+      },
+      modified_selected = {
+        bg = { attribute = "bg", highlight = "Normal" },
+      },
+      duplicate = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
+        italic = true,
+      },
+      duplicate_visible = {
+        bg = { attribute = "bg", highlight = "TabLine" },
+        italic = true,
+      },
+      duplicate_selected = {
+        bg = { attribute = "bg", highlight = "Normal" },
+        italic = false,
+      },
+      trunc_marker = {
+        bg = { attribute = "bg", highlight = "TabLineFill" },
       },
     },
     options = {
@@ -86,15 +154,20 @@ M.config = function()
       --- bufferline so use this at your discretion knowing that it has
       --- some limitations that will *NOT* be fixed.
       name_formatter = function(buf) -- buf contains a "name", "path" and "bufnr"
+        if buf.bufnr and vim.api.nvim_buf_is_valid(buf.bufnr) then
+          if vim.bo[buf.bufnr].buftype == "terminal" or (buf.path and buf.path:match "^term://") then
+            return require("lvim.core.terminal").get_terminal_label(buf.bufnr, { short = true })
+          end
+        end
         -- remove extension from markdown files for example
         if buf.name:match "%.md" then
           return vim.fn.fnamemodify(buf.name, ":t:r")
         end
       end,
-      max_name_length = 18,
+      max_name_length = 24,
       max_prefix_length = 15, -- prefix used when a buffer is de-duplicated
       truncate_names = true, -- whether or not tab names should be truncated
-      tab_size = 18,
+      tab_size = 20,
       diagnostics = "nvim_lsp",
       diagnostics_update_in_insert = false,
       diagnostics_indicator = diagnostics_indicator,
@@ -105,30 +178,31 @@ M.config = function()
           filetype = "undotree",
           text = "Undotree",
           highlight = "PanelHeading",
-          padding = 1,
+          separator = true,
         },
         {
           filetype = "NvimTree",
           text = "Explorer",
           highlight = "PanelHeading",
-          padding = 1,
+          separator = true,
         },
         {
           filetype = "DiffviewFiles",
           text = "Diff View",
           highlight = "PanelHeading",
-          padding = 1,
+          separator = true,
         },
         {
           filetype = "flutterToolsOutline",
           text = "Flutter Outline",
           highlight = "PanelHeading",
+          separator = true,
         },
         {
           filetype = "lazy",
           text = "Lazy",
           highlight = "PanelHeading",
-          padding = 1,
+          separator = true,
         },
       },
       color_icons = true, -- whether or not to add the filetype icon highlights
@@ -141,7 +215,7 @@ M.config = function()
       -- [focused and unfocused]. eg: { '|', '|' }
       separator_style = "thin",
       enforce_regular_tabs = false,
-      always_show_bufferline = false,
+      always_show_bufferline = true,
       hover = {
         enabled = false, -- requires nvim 0.8+
         delay = 200,
