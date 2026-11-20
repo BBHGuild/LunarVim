@@ -54,7 +54,6 @@ return {
   },
 
   autocommands = {},
-  lang = {},
   log = {
     ---@usage can be { "trace", "debug", "info", "warn", "error", "fatal" },
     level = "info",

@@ -39,7 +39,11 @@ function plugin_loader.init(opts)
       }
     end
 
-    vim.api.nvim_create_autocmd("User", { pattern = "LazyDone", callback = require("lvim.lsp").setup })
+    vim.api.nvim_create_autocmd("User", {
+      pattern = "LazyDone",
+      once = true,
+      callback = require("lvim.lsp").setup,
+    })
   end
 
   local rtp = vim.opt.rtp:get()
@@ -101,14 +105,16 @@ function plugin_loader.load(configurations)
   -- remove plugins from rtp before loading lazy, so that all plugins won't be loaded on startup
   vim.opt.runtimepath:remove(join_paths(plugins_dir, "*"))
 
-  local status_ok = xpcall(function()
-    table.insert(lvim.lazy.opts.install.colorscheme, 1, lvim.colorscheme)
+  local status_ok, err = xpcall(function()
+    if not vim.tbl_contains(lvim.lazy.opts.install.colorscheme, lvim.colorscheme) then
+      table.insert(lvim.lazy.opts.install.colorscheme, 1, lvim.colorscheme)
+    end
     lazy.setup(configurations, lvim.lazy.opts)
   end, debug.traceback)
 
   if not status_ok then
     Log:warn "problems detected while loading plugins' configurations"
-    Log:trace(debug.traceback())
+    Log:trace(err)
   end
 end
 

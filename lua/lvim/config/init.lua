@@ -39,8 +39,6 @@ function M:init()
     active = true,
     config = {},
   }
-
-  require("lvim.config._deprecated").handle()
 end
 
 --- Override the configuration with a user provided one
@@ -50,7 +48,7 @@ function M:load(config_path)
   config_path = config_path or self:get_user_config_path()
   local ok, err = pcall(dofile, config_path)
   if not ok then
-    if utils.is_file(user_config_file) then
+    if utils.is_file(config_path) then
       vim.schedule(function()
         Log:warn("Invalid configuration: " .. err)
       end)
@@ -63,14 +61,12 @@ function M:load(config_path)
       local uv = vim.uv or vim.loop
       local config_name = uv.os_uname().version:match "Windows" and "config_win" or "config"
       local example_config = join_paths(get_lvim_base_dir(), "utils", "installer", config_name .. ".example.lua")
-      vim.fn.mkdir(user_config_dir, "p")
+      vim.fn.mkdir(vim.fs.dirname(config_path), "p")
       uv.fs_copyfile(example_config, config_path)
     end
   end
 
   Log:set_level(lvim.log.level)
-
-  require("lvim.config._deprecated").post_load()
 
   autocmds.define_autocmds(lvim.autocommands)
 
@@ -103,7 +99,6 @@ function M:reload()
     plugin_loader.reload { plugins, lvim.plugins }
     reload("lvim.core.theme").setup()
     reload("lvim.utils.hooks").run_post_reload()
-    vim.notify("Configuration reloaded", vim.log.levels.INFO)
     vim.api.nvim_echo({ { "✓ LunarVim: Configuration reloaded successfully!", "DiagnosticOk" } }, true, {})
   end)
 end
