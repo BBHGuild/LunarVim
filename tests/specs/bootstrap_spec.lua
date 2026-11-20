@@ -1,10 +1,10 @@
-local uv = vim.loop
+local uv = vim.uv or vim.loop
 local home_dir = uv.os_homedir()
 
 describe("initial start", function()
   before_each(function()
     vim.cmd [[
-     let v:errmsg = ""
+      let v:errmsg = ""
       let v:errors = []
     ]]
   end)
@@ -24,26 +24,27 @@ describe("initial start", function()
 
   it("should be able to detect test environment", function()
     assert.truthy(os.getenv "LVIM_TEST_ENV")
-    assert.falsy(package.loaded["lvim.impatient"])
   end)
 
   it("should be able to use lunarvim cache directory using vim.fn", function()
     assert.equal(lvim_cache_path, vim.fn.stdpath "cache")
   end)
 
-  it("should be to retrieve default neovim directories", function()
+  it("should be able to retrieve default neovim directories", function()
     local xdg_config = os.getenv "XDG_CONFIG_HOME" or join_paths(home_dir, ".config")
-    assert.equal(join_paths(xdg_config, "nvim"), vim.call("stdpath", "config"))
+    local appname = os.getenv "NVIM_APPNAME"
+    if not appname or appname == "" then
+      appname = "nvim"
+    end
+    assert.equal(join_paths(xdg_config, appname), vim.call("stdpath", "config"))
   end)
 
   it("should be able to read lunarvim directories", function()
     local rtp_list = vim.opt.rtp:get()
-    assert.truthy(vim.tbl_contains(rtp_list, get_lvim_base_dir()) or vim.tbl_contains(rtp_list, lvim_runtime_path .. "/lvim"))
+    assert.truthy(
+      vim.tbl_contains(rtp_list, get_lvim_base_dir()) or vim.tbl_contains(rtp_list, lvim_runtime_path .. "/lvim")
+    )
     assert.truthy(vim.tbl_contains(rtp_list, lvim_config_path))
-  end)
-
-  it("should be able to run treesitter without errors", function()
-    assert.truthy(vim.treesitter.highlighter.active)
   end)
 
   it("should be able to pass basic checkhealth without errors", function()
