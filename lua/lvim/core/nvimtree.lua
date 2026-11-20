@@ -25,7 +25,6 @@ function M.config()
       on_attach = "default",
       select_prompts = false,
       view = {
-        adaptive_size = false,
         centralize_selection = true,
         width = 30,
         height = 15,
@@ -75,8 +74,6 @@ function M.config()
           },
         },
         icons = {
-          webdev_colors = lvim.use_icons,
-
           web_devicons = {
             file = {
               enable = lvim.use_icons,
@@ -274,24 +271,37 @@ function M.config()
 end
 
 function M.start_telescope(telescope_mode)
-  local node = require("nvim-tree.lib").get_node_at_cursor()
+  local ok_api, api = pcall(require, "nvim-tree.api")
+  if not ok_api then
+    return
+  end
+  local node = api.tree.get_node_under_cursor()
+  if not node then
+    return
+  end
   local abspath = node.link_to or node.absolute_path
-  local is_folder = node.open ~= nil
+  if not abspath or abspath == "" then
+    return
+  end
+  local is_folder = node.type == "directory" or node.open ~= nil
   local basedir = is_folder and abspath or vim.fn.fnamemodify(abspath, ":h")
-  require("telescope.builtin")[telescope_mode] {
-    cwd = basedir,
-  }
+  local ok_tel, builtin = pcall(require, "telescope.builtin")
+  if ok_tel and builtin[telescope_mode] then
+    builtin[telescope_mode] {
+      cwd = basedir,
+    }
+  end
 end
 
 local function on_attach(bufnr)
   local api = require "nvim-tree.api"
 
   local function telescope_find_files(_)
-    require("lvim.core.nvimtree").start_telescope "find_files"
+    M.start_telescope "find_files"
   end
 
   local function telescope_live_grep(_)
-    require("lvim.core.nvimtree").start_telescope "live_grep"
+    M.start_telescope "live_grep"
   end
 
   local function opts(desc)
@@ -341,6 +351,51 @@ local function resolve_height(size, fallback)
   return fallback
 end
 
+local function clamp_height(height)
+  local max_height = math.max(3, vim.o.lines - vim.o.cmdheight - 4)
+  return math.max(3, math.min(math.floor(height), max_height))
+end
+
+local function is_bottom_window(win)
+  if not win or not vim.api.nvim_win_is_valid(win) then
+    return false
+  end
+  if vim.api.nvim_win_get_config(win).relative ~= "" then
+    return false
+  end
+  local width = vim.api.nvim_win_get_width(win)
+  local row = vim.api.nvim_win_get_position(win)[1]
+  return width >= vim.o.columns - 2 and row >= 2
+end
+
+local function close_bottom_trouble()
+  local bottom_wins = {}
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if is_bottom_window(win) then
+      local buf = vim.api.nvim_win_get_buf(win)
+      if vim.bo[buf].filetype == "trouble" then
+        bottom_wins[#bottom_wins + 1] = win
+      end
+    end
+  end
+  if #bottom_wins == 0 then
+    return
+  end
+  local ok_trouble, trouble = pcall(require, "trouble")
+  for _, win in ipairs(bottom_wins) do
+    if vim.api.nvim_win_is_valid(win) then
+      if ok_trouble and trouble.close then
+        pcall(vim.api.nvim_win_call, win, function()
+          trouble.close()
+        end)
+      end
+      if vim.api.nvim_win_is_valid(win) and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+        pcall(vim.api.nvim_win_close, win, true)
+      end
+    end
+  end
+end
+
 function M.setup()
   local status_ok, nvim_tree = pcall(require, "nvim-tree")
 
@@ -352,9 +407,13 @@ function M.setup()
   -- Implicitly update nvim-tree when project module is active
   if lvim.builtin.project.active then
     lvim.builtin.nvimtree.setup.respect_buf_cwd = true
-    lvim.builtin.nvimtree.setup.update_cwd = true
+    lvim.builtin.nvimtree.setup.sync_root_with_cwd = true
     lvim.builtin.nvimtree.setup.update_focused_file.enable = true
-    lvim.builtin.nvimtree.setup.update_focused_file.update_cwd = true
+    lvim.builtin.nvimtree.setup.update_focused_file.update_root = vim.tbl_extend(
+      "force",
+      lvim.builtin.nvimtree.setup.update_focused_file.update_root or {},
+      { enable = true }
+    )
   end
 
   -- Add useful keymaps
@@ -376,27 +435,37 @@ function M.setup()
 
   nvim_tree.setup(setup_opts)
 
-  pcall(function()
+  local ok_patch, patch_err = pcall(function()
     local events = require "nvim-tree.events"
     local view = require "nvim-tree.view"
+
+    view._lvim_orig = view._lvim_orig
+      or {
+        open = view.open,
+        reposition_window = view.reposition_window,
+        resize = view.resize,
+        winfixwidth = view.View.winopts.winfixwidth,
+        winfixheight = view.View.winopts.winfixheight,
+      }
+    local orig = view._lvim_orig
+
+    local group = vim.api.nvim_create_augroup("LvimNvimTreeBottomResize", { clear = true })
 
     if is_bottom then
       view.View.height = configured_height
       view.View.winopts.winfixwidth = false
       view.View.winopts.winfixheight = true
 
-      local orig_open = view.open
       view.open = function(options)
-        local ok_trouble, trouble = pcall(require, "trouble")
-        if ok_trouble and trouble.is_open() then
-          pcall(trouble.close)
-        end
-        return orig_open(options)
+        close_bottom_trouble()
+        return orig.open(options)
       end
 
       view.reposition_window = function()
         vim.cmd "wincmd J"
-        view.resize()
+        if view.is_visible() then
+          view.resize()
+        end
       end
 
       view.resize = function(size)
@@ -421,7 +490,7 @@ function M.setup()
 
         local win = view.get_winnr()
         if win and vim.api.nvim_win_is_valid(win) then
-          vim.api.nvim_win_set_height(win, current_height)
+          vim.api.nvim_win_set_height(win, clamp_height(current_height))
         end
 
         if not view.View.preserve_window_proportions then
@@ -429,22 +498,33 @@ function M.setup()
         end
       end
 
-      local group = vim.api.nvim_create_augroup("LvimNvimTreeBottomResize", { clear = true })
+      local in_vim_resized = false
+      vim.api.nvim_create_autocmd("VimResized", {
+        group = group,
+        callback = function()
+          in_vim_resized = true
+          vim.schedule(function()
+            in_vim_resized = false
+          end)
+        end,
+      })
+
       vim.api.nvim_create_autocmd("FileType", {
         group = group,
         pattern = "trouble",
         callback = function()
-          if view.is_visible() then
+          if view.is_visible() and is_bottom_window(vim.api.nvim_get_current_win()) then
             pcall(function()
               require("nvim-tree.api").tree.close()
             end)
           end
         end,
       })
+
       vim.api.nvim_create_autocmd("WinResized", {
         group = group,
         callback = function()
-          if not view.is_visible() then
+          if in_vim_resized or not view.is_visible() then
             return
           end
           local win = view.get_winnr()
@@ -462,14 +542,28 @@ function M.setup()
         end,
       })
     else
-      events.subscribe(events.Event.Resize, function(new_size)
-        if type(new_size) == "number" and new_size > 5 then
-          view.View.width = new_size
-          lvim.builtin.nvimtree.setup.view.width = new_size
-        end
-      end)
+      view.open = orig.open
+      view.reposition_window = orig.reposition_window
+      view.resize = orig.resize
+      view.View.winopts.winfixwidth = orig.winfixwidth
+      view.View.winopts.winfixheight = orig.winfixheight
+
+      if not view._lvim_resize_subscribed then
+        view._lvim_resize_subscribed = true
+        events.subscribe(events.Event.Resize, function(new_size)
+          local cur_side = lvim.builtin.nvimtree.setup.view and lvim.builtin.nvimtree.setup.view.side or "left"
+          if cur_side ~= "bottom" and type(new_size) == "number" and new_size > 5 then
+            view.View.width = new_size
+            lvim.builtin.nvimtree.setup.view.width = new_size
+          end
+        end)
+      end
     end
   end)
+
+  if not ok_patch then
+    Log:warn("Failed to configure nvim-tree view behavior: " .. tostring(patch_err))
+  end
 
   if lvim.builtin.nvimtree.on_config_done then
     lvim.builtin.nvimtree.on_config_done(nvim_tree)

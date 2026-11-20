@@ -42,7 +42,6 @@ M.config = function()
       linehl = false,
       word_diff = false,
       watch_gitdir = {
-        interval = 1000,
         follow_files = true,
       },
       attach_to_untracked = true,
@@ -66,13 +65,15 @@ M.config = function()
         row = 0,
         col = 1,
       },
-      yadm = { enable = false },
     },
   }
 end
 
 M.setup = function()
-  local gitsigns = reload "gitsigns"
+  local ok, gitsigns = pcall(require, "gitsigns")
+  if not ok then
+    return
+  end
 
   gitsigns.setup(lvim.builtin.gitsigns.opts)
   if lvim.builtin.gitsigns.on_config_done then
@@ -80,7 +81,22 @@ M.setup = function()
   end
 end
 
+local function resolve_gitsigns_file(bname)
+  local _, _, root_path, _, rel_path = bname:find [[^gitsigns://(.*)/%.git/(.*):(.*)]]
+  if root_path and rel_path and rel_path ~= "" then
+    local full = root_path .. "/" .. rel_path
+    if vim.fn.filereadable(full) == 1 then
+      return full
+    end
+  end
+  if rel_path and rel_path ~= "" and vim.fn.filereadable(rel_path) == 1 then
+    return rel_path
+  end
+  return nil
+end
+
 M.close_diff = function()
+  local aux_ft = require("lvim.core.navigation").AUX_FILETYPES
   local wins = vim.api.nvim_tabpage_list_wins(0)
   local gitsigns_wins = {}
   local other_diff_wins = {}
@@ -92,13 +108,13 @@ M.close_diff = function()
       local bname = vim.api.nvim_buf_get_name(b)
       local ft = vim.bo[b].filetype
       local bt = vim.bo[b].buftype
-      if bname:find "^gitsigns://" or (vim.wo[w].diff and (bt == "nowrite" or bt == "acwrite")) then
+      if vim.startswith(bname, "gitsigns://") then
         table.insert(gitsigns_wins, w)
       else
         if vim.wo[w].diff then
           table.insert(other_diff_wins, w)
         end
-        if ft ~= "NvimTree" and ft ~= "trouble" and ft ~= "qf" and ft ~= "lir" and ft ~= "Outline" and bt == "" then
+        if not aux_ft[ft] and bt == "" then
           table.insert(other_normal_wins, w)
         end
       end
@@ -117,13 +133,12 @@ M.close_diff = function()
       vim.api.nvim_set_current_win(other_normal_wins[1])
     else
       local bname = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(cur_win))
-      local relpath = bname:match "^gitsigns://.-/.+:(.*)$"
+      local target = resolve_gitsigns_file(bname)
       vim.cmd "diffoff"
-      if relpath and relpath ~= "" and vim.fn.filereadable(relpath) == 1 then
-        vim.cmd("edit " .. vim.fn.fnameescape(relpath))
-        return true
+      if target then
+        vim.cmd.edit(target)
       end
-      return false
+      return true
     end
   end
 
@@ -148,7 +163,14 @@ M.toggle_diff = function(base)
   if M.close_diff() then
     return
   end
-  vim.cmd("Gitsigns diffthis " .. (base or "HEAD"))
+  local bname = vim.api.nvim_buf_get_name(0)
+  if vim.startswith(bname, "gitsigns://") then
+    return
+  end
+  local ok, gitsigns = pcall(require, "gitsigns")
+  if ok then
+    gitsigns.diffthis(base or "HEAD")
+  end
 end
 
 return M
