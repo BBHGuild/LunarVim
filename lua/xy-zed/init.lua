@@ -94,6 +94,25 @@ function M.load(variant)
 
   -- Always invalidate dynamic auto-detect lualine theme so next load reflects active variant
   package.loaded["lualine.themes.xy-zed"] = nil
+
+  if package.loaded["lvim.core.lualine.components"] then
+    pcall(require("lvim.core.lualine.components").refresh_highlights)
+  end
+
+  if package.loaded["bufferline.highlights"] and package.loaded["bufferline.config"] then
+    pcall(function()
+      local bl_hl = require "bufferline.highlights"
+      local bl_cfg = require "bufferline.config"
+      bl_hl.reset_icon_hl_cache()
+      bl_hl.set_all(bl_cfg.update_highlights())
+    end)
+  end
+
+  if package.loaded["lualine"] then
+    pcall(function()
+      require("lualine").refresh()
+    end)
+  end
 end
 
 ---Configure xy-zed options without eagerly loading the colorscheme

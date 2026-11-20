@@ -56,6 +56,7 @@ local function rename_selected_terminal(prompt_bufnr)
         if item.bufnr and term_core.get_terminal_info(item.bufnr) then
           local lbl = term_core.get_terminal_label(item.bufnr, { picker = true })
           item.value = lbl
+          item.filename = lbl
           item.ordinal = format_terminal_ordinal(item.bufnr, lbl)
         end
       end
@@ -287,6 +288,7 @@ function M.setup()
       if term_core.get_terminal_info(res.bufnr) then
         local label = term_core.get_terminal_label(res.bufnr, { picker = true })
         res.value = label
+        res.filename = label
         res.ordinal = format_terminal_ordinal(res.bufnr, label)
         res.display = function(e)
           return displayer {

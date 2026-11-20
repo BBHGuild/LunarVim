@@ -189,6 +189,13 @@ describe("lvim lualine integration", function()
     assert.equal(hex_to_int(palette.light.bg_statusline), light_add.bg)
     assert.are_not.equal(dark_add.fg, light_add.fg)
     assert.are_not.equal(dark_ts_fg, light_ts_fg)
+
+    -- Direct require("xy-zed").load() (e.g. OptionSet background) must preserve SLDiff* highlights
+    vim.o.background = "dark"
+    require("xy-zed").load()
+    local direct_dark_add = get_hl "SLDiffAdd"
+    assert.is_not_nil(direct_dark_add.fg)
+    assert.is_not_nil(direct_dark_add.bg)
   end)
 
   it("resolves and syncs themes without overwriting explicit pins or corrupting disabled_filetypes", function()
