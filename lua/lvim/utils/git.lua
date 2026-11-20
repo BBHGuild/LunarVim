@@ -44,13 +44,13 @@ local function safe_deep_fetch()
   local fetch_mode = result[1] == "true" and "--unshallow" or "--all"
   ret = git_cmd { args = { "fetch", fetch_mode } }
   if ret ~= 0 then
-    Log:error(fmt "Git fetch %s failed! Please pull the changes manually in %s", fetch_mode, get_lvim_base_dir())
+    Log:error(fmt("Git fetch %s failed! Please pull the changes manually in %s", fetch_mode, get_lvim_base_dir()))
     return
   end
   if fetch_mode == "--unshallow" then
     ret = git_cmd { args = { "remote", "set-branches", "origin", "*" } }
     if ret ~= 0 then
-      Log:error(fmt "Git fetch %s failed! Please pull the changes manually in %s", fetch_mode, get_lvim_base_dir())
+      Log:error(fmt("Git fetch %s failed! Please pull the changes manually in %s", fetch_mode, get_lvim_base_dir()))
       return
     end
   end
@@ -142,7 +142,7 @@ function M.get_lvim_version()
   local current_branch = M.get_lvim_branch()
 
   local lvim_version
-  if current_branch ~= "HEAD" or "" then
+  if current_branch ~= "HEAD" and current_branch ~= "" then
     lvim_version = current_branch .. "-" .. M.get_lvim_description()
   else
     lvim_version = "v" .. M.get_lvim_tag()

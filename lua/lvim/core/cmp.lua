@@ -7,11 +7,6 @@ local has_words_before = function()
 end
 M.methods.has_words_before = has_words_before
 
----@deprecated use M.methods.has_words_before instead
-M.methods.check_backspace = function()
-  return not has_words_before()
-end
-
 local T = function(str)
   return vim.api.nvim_replace_termcodes(str, true, true, true)
 end
@@ -129,6 +124,7 @@ M.config = function()
   local luasnip = require("lvim.utils.modules").require_on_index "luasnip"
   local cmp_window = require "cmp.config.window"
   local cmp_mapping = require "cmp.config.mapping"
+  local cmp_types_lsp = require "cmp.types.lsp"
 
   lvim.builtin.cmp = {
     active = true,
@@ -233,38 +229,33 @@ M.config = function()
     sources = {
       {
         name = "copilot",
-        -- keyword_length = 0,
         max_item_count = 3,
         trigger_characters = {
-          {
-            ".",
-            ":",
-            "(",
-            "'",
-            '"',
-            "[",
-            ",",
-            "#",
-            "*",
-            "@",
-            "|",
-            "=",
-            "-",
-            "{",
-            "/",
-            "\\",
-            "+",
-            "?",
-            " ",
-            -- "\t",
-            -- "\n",
-          },
+          ".",
+          ":",
+          "(",
+          "'",
+          '"',
+          "[",
+          ",",
+          "#",
+          "*",
+          "@",
+          "|",
+          "=",
+          "-",
+          "{",
+          "/",
+          "\\",
+          "+",
+          "?",
+          " ",
         },
       },
       {
         name = "nvim_lsp",
         entry_filter = function(entry, ctx)
-          local kind = require("cmp.types.lsp").CompletionItemKind[entry:get_kind()]
+          local kind = cmp_types_lsp.CompletionItemKind[entry:get_kind()]
           if kind == "Snippet" and ctx.prev_context.filetype == "java" then
             return false
           end

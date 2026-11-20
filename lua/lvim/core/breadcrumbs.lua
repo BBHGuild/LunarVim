@@ -1,9 +1,7 @@
 local M = {}
 
--- local Log = require "lvim.core.log"
-local icons = lvim.icons.kind
-
 M.config = function()
+  local icons = lvim.icons.kind
   lvim.builtin.breadcrumbs = {
     active = true,
     on_config_done = nil,
@@ -133,14 +131,7 @@ M.get_filename = function()
       file_icon = lvim.icons.ui.Watches
     end
 
-    -- if buf_ft == "dapui_console" then
-    --   file_icon = lvim.icons.ui.DebugConsole
-    -- end
-
-    local navic_text_hl = vim.api.nvim_get_hl(0, { name = "Normal" })
-    vim.api.nvim_set_hl(0, "Winbar", { fg = navic_text_hl.fg })
-
-    return " " .. "%#" .. hl_group .. "#" .. file_icon .. "%*" .. " " .. "%#Winbar#" .. filename .. "%*"
+    return " " .. "%#" .. hl_group .. "#" .. file_icon .. "%*" .. " " .. "%#WinBar#" .. filename .. "%*"
   end
 end
 
@@ -202,9 +193,12 @@ M.get_winbar = function()
     value = value .. "%=" .. tabpage_number .. "/" .. tostring(num_tabs)
   end
 
-  local status_ok, _ = pcall(vim.api.nvim_set_option_value, "winbar", value, { scope = "local" })
-  if not status_ok then
-    return
+  if isempty(value) then
+    value = ""
+  end
+
+  if vim.wo.winbar ~= value then
+    pcall(vim.api.nvim_set_option_value, "winbar", value, { scope = "local" })
   end
 end
 
@@ -225,8 +219,7 @@ M.create_winbar = function()
       if lvim.builtin.breadcrumbs.active then
         local status_ok, _ = pcall(vim.api.nvim_buf_get_var, 0, "lsp_floating_window")
         if not status_ok then
-          -- TODO:
-          require("lvim.core.breadcrumbs").get_winbar()
+          M.get_winbar()
         end
       end
     end,

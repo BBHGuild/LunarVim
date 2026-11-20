@@ -20,12 +20,11 @@ function M.config()
         cancel_installation = "<C-c>",
         apply_language_filter = "<C-f>",
       },
-    },
-
-    icons = {
-      package_installed = "◍",
-      package_pending = "◍",
-      package_uninstalled = "◍",
+      icons = {
+        package_installed = "◍",
+        package_pending = "◍",
+        package_uninstalled = "◍",
+      },
     },
 
     -- NOTE: should be available in $PATH
@@ -87,15 +86,18 @@ end
 ---@param append boolean|nil whether to append to prepend to PATH
 local function add_to_path(append)
   local p = join_paths(M.get_prefix(), "bin")
-  if vim.env.PATH:match(p) then
+  local current_path = vim.env.PATH or ""
+  if string.find(current_path, p, 1, true) then
     return
   end
   local uv = vim.uv or vim.loop
   local string_separator = uv.os_uname().version:match "Windows" and ";" or ":"
-  if append then
-    vim.env.PATH = vim.env.PATH .. string_separator .. p
+  if current_path == "" then
+    vim.env.PATH = p
+  elseif append then
+    vim.env.PATH = current_path .. string_separator .. p
   else
-    vim.env.PATH = p .. string_separator .. vim.env.PATH
+    vim.env.PATH = p .. string_separator .. current_path
   end
 end
 

@@ -18,58 +18,59 @@ local function str_list(list)
 end
 
 local function make_formatters_info(ft)
-  local null_formatters = require "lvim.lsp.null-ls.formatters"
-  local registered_formatters = null_formatters.list_registered(ft)
-  local supported_formatters = null_formatters.list_supported(ft)
+  local ok, null_formatters = pcall(require, "lvim.lsp.null-ls.formatters")
+  local registered_formatters = ok and null_formatters.list_registered(ft) or {}
+  local supported_formatters = ok and null_formatters.list_supported(ft) or {}
   local section = {
     "Formatters info",
     fmt(
       "* Active: %s%s",
       table.concat(registered_formatters, " " .. lvim.icons.ui.BoxChecked .. " , "),
-      vim.tbl_count(registered_formatters) > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
+      #registered_formatters > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
     ),
     fmt("* Supported: %s", str_list(supported_formatters)),
   }
 
-  return section
+  return section, registered_formatters
 end
 
 local function make_code_actions_info(ft)
-  local null_actions = require "lvim.lsp.null-ls.code_actions"
-  local registered_actions = null_actions.list_registered(ft)
+  local ok, null_actions = pcall(require, "lvim.lsp.null-ls.code_actions")
+  local registered_actions = ok and null_actions.list_registered(ft) or {}
   local section = {
     "Code actions info",
     fmt(
       "* Active: %s%s",
       table.concat(registered_actions, " " .. lvim.icons.ui.BoxChecked .. " , "),
-      vim.tbl_count(registered_actions) > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
+      #registered_actions > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
     ),
   }
 
-  return section
+  return section, registered_actions
 end
 
 local function make_linters_info(ft)
-  local null_linters = require "lvim.lsp.null-ls.linters"
-  local supported_linters = null_linters.list_supported(ft)
-  local registered_linters = null_linters.list_registered(ft)
+  local ok, null_linters = pcall(require, "lvim.lsp.null-ls.linters")
+  local supported_linters = ok and null_linters.list_supported(ft) or {}
+  local registered_linters = ok and null_linters.list_registered(ft) or {}
   local section = {
     "Linters info",
     fmt(
       "* Active: %s%s",
       table.concat(registered_linters, " " .. lvim.icons.ui.BoxChecked .. " , "),
-      vim.tbl_count(registered_linters) > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
+      #registered_linters > 0 and " " .. lvim.icons.ui.BoxChecked .. " " or ""
     ),
     fmt("* Supported: %s", str_list(supported_linters)),
   }
 
-  return section
+  return section, registered_linters
 end
 
 local function tbl_set_highlight(terms, highlight_group)
-  for _, v in pairs(terms) do
-    vim.cmd('let m=matchadd("' .. highlight_group .. '", "' .. v .. "[ ,│']\")")
-    vim.cmd('let m=matchadd("' .. highlight_group .. '", ", ' .. v .. '")')
+  for _, v in ipairs(terms) do
+    local escaped = vim.fn.escape(v, [[\.^$*~[]])
+    vim.fn.matchadd(highlight_group, escaped .. "[ ,│']")
+    vim.fn.matchadd(highlight_group, ", " .. escaped)
   end
 end
 
@@ -82,14 +83,15 @@ local function make_client_info(client)
   local id = client.id
   local filetypes = lsp_utils.get_supported_filetypes(name)
   local attached_buffers_list = str_list(vim.lsp.get_buffers_by_client_id(client.id))
+  local root_dir = (client.config and client.config.root_dir) or "N/A"
   local client_info = {
     fmt("* name:                      %s", name),
     fmt("* id:                        %s", tostring(id)),
     fmt("* supported filetype(s):     %s", str_list(filetypes)),
     fmt("* attached buffers:          %s", tostring(attached_buffers_list)),
-    fmt("* root_dir pattern:          %s", tostring(attached_buffers_list)),
+    fmt("* root_dir:                  %s", tostring(root_dir)),
   }
-  if not vim.tbl_isempty(client_enabled_caps) then
+  if client_enabled_caps and not vim.tbl_isempty(client_enabled_caps) then
     local caps_text = "* capabilities:              "
     local caps_text_len = caps_text:len()
     local enabled_caps = text.format_table(client_enabled_caps, 3, " | ")
@@ -111,7 +113,7 @@ local function make_auto_lsp_info(ft)
     return info_lines
   end
 
-  local supported = lsp_utils.get_supported_servers(ft)
+  local supported = lsp_utils.get_supported_servers { filetype = ft }
   local skipped = vim.tbl_filter(function(name)
     return vim.tbl_contains(supported, name)
   end, skipped_servers)
@@ -127,42 +129,30 @@ end
 
 function M.toggle_popup(ft)
   local clients = vim.lsp.get_clients()
-  local client_names = {}
   local bufnr = vim.api.nvim_get_current_buf()
-  local ts_active_buffers = vim.tbl_keys(vim.treesitter.highlighter.active)
-  local is_treesitter_active = function()
-    local status = "inactive"
-    if vim.tbl_contains(ts_active_buffers, bufnr) then
-      status = "active"
-    end
-    return status
-  end
+  local is_treesitter_active = vim.treesitter.highlighter.active[bufnr] ~= nil and "active" or "inactive"
   local header = {
     "Buffer info",
     fmt("* filetype:                %s", ft),
     fmt("* bufnr:                   %s", bufnr),
-    fmt("* treesitter status:       %s", is_treesitter_active()),
+    fmt("* treesitter status:       %s", is_treesitter_active),
   }
 
   local lsp_info = {
     "Active client(s)",
   }
 
-  for _, client in pairs(clients) do
+  for _, client in ipairs(clients) do
     local client_info = make_client_info(client)
     if client_info then
       vim.list_extend(lsp_info, client_info)
     end
-    table.insert(client_names, client.name)
   end
 
   local auto_lsp_info = make_auto_lsp_info(ft)
-
-  local formatters_info = make_formatters_info(ft)
-
-  local linters_info = make_linters_info(ft)
-
-  local code_actions_info = make_code_actions_info(ft)
+  local formatters_info, registered_formatters = make_formatters_info(ft)
+  local linters_info, registered_linters = make_linters_info(ft)
+  local code_actions_info, registered_actions = make_code_actions_info(ft)
 
   local content_provider = function(popup)
     local content = {}
@@ -190,24 +180,25 @@ function M.toggle_popup(ft)
   end
 
   local function set_syntax_hl()
-    vim.cmd [[highlight LvimInfoIdentifier gui=bold]]
-    vim.cmd [[highlight link LvimInfoHeader Type]]
+    vim.api.nvim_set_hl(0, "LvimInfoIdentifier", { bold = true })
+    vim.api.nvim_set_hl(0, "LvimInfoHeader", { link = "Type" })
     vim.fn.matchadd("LvimInfoHeader", "Buffer info")
     vim.fn.matchadd("LvimInfoHeader", "Active client(s)")
-    vim.fn.matchadd("LvimInfoHeader", fmt("Overridden %s server(s)", ft))
     vim.fn.matchadd("LvimInfoHeader", "Formatters info")
     vim.fn.matchadd("LvimInfoHeader", "Linters info")
     vim.fn.matchadd("LvimInfoHeader", "Code actions info")
     vim.fn.matchadd("LvimInfoHeader", "Automatic LSP info")
-    vim.fn.matchadd("LvimInfoIdentifier", " " .. ft .. "$")
-    vim.fn.matchadd("string", "true")
-    vim.fn.matchadd("string", "active")
-    vim.fn.matchadd("string", lvim.icons.ui.BoxChecked)
-    vim.fn.matchadd("boolean", "inactive")
-    vim.fn.matchadd("error", "false")
-    tbl_set_highlight(require("lvim.lsp.null-ls.formatters").list_registered(ft), "LvimInfoIdentifier")
-    tbl_set_highlight(require("lvim.lsp.null-ls.linters").list_registered(ft), "LvimInfoIdentifier")
-    tbl_set_highlight(require("lvim.lsp.null-ls.code_actions").list_registered(ft), "LvimInfoIdentifier")
+    if ft and ft ~= "" then
+      vim.fn.matchadd("LvimInfoIdentifier", " " .. vim.fn.escape(ft, [[\.^$*~[]]) .. "$")
+    end
+    vim.fn.matchadd("String", "true")
+    vim.fn.matchadd("String", "active")
+    vim.fn.matchadd("String", lvim.icons.ui.BoxChecked)
+    vim.fn.matchadd("Boolean", "inactive")
+    vim.fn.matchadd("Error", "false")
+    tbl_set_highlight(registered_formatters, "LvimInfoIdentifier")
+    tbl_set_highlight(registered_linters, "LvimInfoIdentifier")
+    tbl_set_highlight(registered_actions, "LvimInfoIdentifier")
   end
 
   local Popup = require("lvim.interface.popup"):new {
@@ -219,4 +210,5 @@ function M.toggle_popup(ft)
 
   return Popup
 end
+
 return M

@@ -140,8 +140,17 @@ M.setup_ui = function()
 
   -- until rcarriga/nvim-dap-ui#164 is fixed
   local function notify_handler(msg, level, opts)
-    if level >= lvim.builtin.dap.ui.notify.threshold then
-      return vim.notify(msg, level, opts)
+    local vim_level
+    if level == nil then
+      vim_level = vim.log.levels.INFO
+    elseif type(level) == "string" then
+      vim_level = vim.log.levels[level:upper()] or vim.log.levels.INFO
+    else
+      vim_level = level
+    end
+
+    if vim_level >= lvim.builtin.dap.ui.notify.threshold then
+      return vim.notify(msg, vim_level, opts)
     end
 
     opts = vim.tbl_extend("keep", opts or {}, {
@@ -152,18 +161,8 @@ M.setup_ui = function()
       end,
     })
 
-    -- vim_log_level can be omitted
-    if level == nil then
-      level = Log.levels["INFO"]
-    elseif type(level) == "string" then
-      level = Log.levels[(level):upper()] or Log.levels["INFO"]
-    else
-      -- https://github.com/neovim/neovim/blob/685cf398130c61c158401b992a1893c2405cd7d2/runtime/lua/vim/lsp/log.lua#L5
-      level = level + 1
-    end
-
     msg = string.format("%s: %s", opts.title, msg)
-    Log:add_entry(level, msg)
+    Log:add_entry(vim_level + 1, msg)
   end
 
   local dapui_ok, _ = xpcall(function()

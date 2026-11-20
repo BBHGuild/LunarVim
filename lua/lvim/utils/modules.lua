@@ -1,21 +1,10 @@
 local M = {}
 
 local Log = require "lvim.core.log"
--- revisit this
--- function prequire(package)
---   local status, lib = pcall(require, package)
---   if status then
---     return lib
---   else
---     vim.notify("Failed to require '" .. package .. "' from " .. debug.getinfo(2).source)
---     return nil
---   end
--- end
 
 local function _assign(old, new, k)
   local otype = type(old[k])
   local ntype = type(new[k])
-  -- print("hi")
   if (otype == "thread" or otype == "userdata") or (ntype == "thread" or ntype == "userdata") then
     vim.notify(string.format("warning: old or new attr %s type be thread or userdata", k))
   end
@@ -73,6 +62,7 @@ M.require_safe = function(mod)
     local lineinfo = shorter_src .. ":" .. (trace.currentline or trace.linedefined)
     local msg = string.format("%s : skipped loading [%s]", lineinfo, mod)
     Log:debug(msg)
+    return nil
   end
   return module
 end

@@ -43,12 +43,16 @@ end
 -- @param content_provider A function accepting the popup's layout and returning the content to display
 function Popup:display(content_provider)
   self.win_id = vim.api.nvim_open_win(self.buffer, true, self.layout)
-  vim.api.nvim_command(
-    string.format("autocmd BufHidden,BufLeave <buffer> ++once lua pcall(vim.api.nvim_win_close, %d, true)", self.win_id)
-  )
+  vim.api.nvim_create_autocmd({ "BufHidden", "BufLeave" }, {
+    buffer = self.buffer,
+    once = true,
+    callback = function()
+      pcall(vim.api.nvim_win_close, self.win_id, true)
+    end,
+  })
 
   local lines = content_provider(self.layout)
-  vim.api.nvim_buf_set_lines(self.bufnr or 0, 0, -1, false, lines)
+  vim.api.nvim_buf_set_lines(self.buffer, 0, -1, false, lines)
 
   -- window options
   for key, value in pairs(self.win_opts) do

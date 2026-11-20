@@ -108,16 +108,14 @@ function M.setup()
     return
   end
 
-  local status_ok, ts_context_commentstring = pcall(require, "ts_context_commentstring")
-  if not status_ok then
-    Log:error "Failed to load ts_context_commentstring"
-    return
-  end
-
   local opts = vim.deepcopy(lvim.builtin.treesitter)
 
-  -- handle deprecated API, https://github.com/JoosepAlviste/nvim-ts-context-commentstring/issues/82
-  ts_context_commentstring.setup(opts.context_commentstring)
+  local status_ok, ts_context_commentstring = pcall(require, "ts_context_commentstring")
+  if status_ok then
+    ts_context_commentstring.setup(opts.context_commentstring)
+  else
+    Log:warn "Failed to load ts_context_commentstring"
+  end
   opts.context_commentstring = nil
 
   treesitter_configs.setup(opts)
@@ -125,11 +123,6 @@ function M.setup()
   if lvim.builtin.treesitter.on_config_done then
     lvim.builtin.treesitter.on_config_done(treesitter_configs)
   end
-
-  -- handle deprecated API, https://github.com/windwp/nvim-autopairs/pull/324
-  local ts_utils = require "nvim-treesitter.ts_utils"
-  ts_utils.is_in_node_range = vim.treesitter.is_in_node_range
-  ts_utils.get_node_range = vim.treesitter.get_node_range
 end
 
 return M

@@ -54,37 +54,45 @@ function M.config()
   }
 end
 
+local function on_confirm_done(...)
+  require("nvim-autopairs.completion.cmp").on_confirm_done()(...)
+end
+
 M.setup = function()
   local status_ok, autopairs = pcall(require, "nvim-autopairs")
   if not status_ok then
     return
   end
 
+  local cfg = lvim.builtin.autopairs
   autopairs.setup {
-    check_ts = lvim.builtin.autopairs.check_ts,
-    enable_check_bracket_line = lvim.builtin.autopairs.enable_check_bracket_line,
-    ts_config = lvim.builtin.autopairs.ts_config,
-    disable_filetype = lvim.builtin.autopairs.disable_filetype,
-    disable_in_macro = lvim.builtin.autopairs.disable_in_macro,
-    ignored_next_char = lvim.builtin.autopairs.ignored_next_char,
-    enable_moveright = lvim.builtin.autopairs.enable_moveright,
-    enable_afterquote = lvim.builtin.autopairs.enable_afterquote,
-    map_c_w = lvim.builtin.autopairs.map_c_w,
-    map_bs = lvim.builtin.autopairs.map_bs,
-    disable_in_visualblock = lvim.builtin.autopairs.disable_in_visualblock,
-    fast_wrap = lvim.builtin.autopairs.fast_wrap,
+    check_ts = cfg.check_ts,
+    enable_check_bracket_line = cfg.enable_check_bracket_line,
+    ts_config = cfg.ts_config,
+    disable_filetype = cfg.disable_filetype,
+    disable_in_macro = cfg.disable_in_macro,
+    disable_in_visualblock = cfg.disable_in_visualblock,
+    disable_in_replace_mode = cfg.disable_in_replace_mode,
+    ignored_next_char = cfg.ignored_next_char,
+    enable_moveright = cfg.enable_moveright,
+    enable_afterquote = cfg.enable_afterquote,
+    enable_abbr = cfg.enable_abbr,
+    break_undo = cfg.break_undo,
+    map_cr = cfg.map_cr,
+    map_bs = cfg.map_bs,
+    map_c_w = cfg.map_c_w,
+    map_c_h = cfg.map_c_h,
+    fast_wrap = cfg.fast_wrap,
   }
 
-  if lvim.builtin.autopairs.on_config_done then
-    lvim.builtin.autopairs.on_config_done(autopairs)
+  if cfg.on_config_done then
+    cfg.on_config_done(autopairs)
   end
 
   pcall(function()
-    local function on_confirm_done(...)
-      require("nvim-autopairs.completion.cmp").on_confirm_done()(...)
-    end
-    require("cmp").event:off("confirm_done", on_confirm_done)
-    require("cmp").event:on("confirm_done", on_confirm_done)
+    local cmp = require "cmp"
+    cmp.event:off("confirm_done", on_confirm_done)
+    cmp.event:on("confirm_done", on_confirm_done)
   end)
 end
 

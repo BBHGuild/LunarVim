@@ -63,13 +63,10 @@ M.config = function()
     hide_cursor = false,
     on_init = function()
       -- use visual mode
-      vim.api.nvim_buf_set_keymap(
-        0,
-        "x",
-        "J",
-        ':<C-u>lua require"lir.mark.actions".toggle_mark("v")<CR>',
-        { noremap = true, silent = true }
-      )
+      vim.keymap.set("x", "J", ':<C-u>lua require("lir.mark.actions").toggle_mark("v")<CR>', {
+        buffer = 0,
+        silent = true,
+      })
     end,
   }
 end
@@ -81,12 +78,15 @@ function M.icon_setup()
   end
 
   local function get_hl_by_name(name)
-    local ret = vim.api.nvim_get_hl(0, { name = name.group })
+    local ret = vim.api.nvim_get_hl(0, { name = name.group, link = false })
+    if not ret or not ret[name.property] then
+      return nil
+    end
     return string.format("#%06x", ret[name.property])
   end
 
   local found, icon_color = pcall(get_hl_by_name, { group = "NvimTreeFolderIcon", property = "fg" })
-  if not found then
+  if not found or not icon_color then
     icon_color = "#42A5F5"
   end
 

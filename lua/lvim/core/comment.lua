@@ -61,12 +61,20 @@ function M.config()
 
     ---Pre-hook, called before commenting the line
     ---@type function|nil
-    pre_hook = function(...)
-      local loaded, ts_comment = pcall(require, "ts_context_commentstring.integrations.comment_nvim")
-      if loaded and ts_comment then
-        return ts_comment.create_pre_hook()(...)
+    pre_hook = (function()
+      local cached_hook
+      return function(...)
+        if not cached_hook then
+          local loaded, ts_comment = pcall(require, "ts_context_commentstring.integrations.comment_nvim")
+          if loaded and ts_comment then
+            cached_hook = ts_comment.create_pre_hook()
+          end
+        end
+        if cached_hook then
+          return cached_hook(...)
+        end
       end
-    end,
+    end)(),
 
     ---Post-hook, called after commenting is done
     ---@type function|nil

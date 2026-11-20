@@ -11,7 +11,7 @@ function M.load_defaults()
         pattern = "*",
         desc = "Highlight text on yank",
         callback = function()
-          vim.highlight.on_yank { higroup = "Search", timeout = 100 }
+          (vim.hl or vim.highlight).on_yank { higroup = "Search", timeout = 100 }
         end,
       },
     },
@@ -109,15 +109,18 @@ function M.load_defaults()
           if lvim.builtin.breadcrumbs.active then
             require("lvim.core.breadcrumbs").get_winbar()
           end
-          local statusline_hl = vim.api.nvim_get_hl(0, { name = "StatusLine" })
-          local cursorline_hl = vim.api.nvim_get_hl(0, { name = "CursorLine" })
-          local normal_hl = vim.api.nvim_get_hl(0, { name = "Normal" })
-          vim.api.nvim_set_hl(0, "CmpItemKindCopilot", { fg = "#6CC644" })
-          vim.api.nvim_set_hl(0, "CmpItemKindTabnine", { fg = "#CA42F0" })
-          vim.api.nvim_set_hl(0, "CmpItemKindCrate", { fg = "#F64D00" })
-          vim.api.nvim_set_hl(0, "CmpItemKindEmoji", { fg = "#FDE030" })
-          vim.api.nvim_set_hl(0, "SLCopilot", { fg = "#6CC644", bg = statusline_hl.bg })
-          vim.api.nvim_set_hl(0, "SLGitIcon", { fg = "#E8AB53", bg = cursorline_hl.bg })
+          local statusline_hl = vim.api.nvim_get_hl(0, { name = "StatusLine", link = false })
+          local cursorline_hl = vim.api.nvim_get_hl(0, { name = "CursorLine", link = false })
+          local normal_hl = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+          local is_light = vim.o.background == "light"
+          local copilot_fg = is_light and "#1a7f37" or "#6CC644"
+          local git_fg = is_light and "#9a6700" or "#E8AB53"
+          vim.api.nvim_set_hl(0, "CmpItemKindCopilot", { fg = copilot_fg })
+          vim.api.nvim_set_hl(0, "CmpItemKindTabnine", { fg = is_light and "#8250df" or "#CA42F0" })
+          vim.api.nvim_set_hl(0, "CmpItemKindCrate", { fg = is_light and "#bc4c00" or "#F64D00" })
+          vim.api.nvim_set_hl(0, "CmpItemKindEmoji", { fg = is_light and "#9a6700" or "#FDE030" })
+          vim.api.nvim_set_hl(0, "SLCopilot", { fg = copilot_fg, bg = statusline_hl.bg })
+          vim.api.nvim_set_hl(0, "SLGitIcon", { fg = git_fg, bg = cursorline_hl.bg })
           vim.api.nvim_set_hl(0, "SLBranchName", { fg = normal_hl.fg, bg = cursorline_hl.bg })
           vim.api.nvim_set_hl(0, "SLSeparator", { fg = cursorline_hl.fg, bg = statusline_hl.bg })
         end,
@@ -132,7 +135,7 @@ function M.load_defaults()
           local bufname = vim.api.nvim_buf_get_name(args.buf)
           if require("lvim.utils").is_directory(bufname) then
             vim.api.nvim_del_augroup_by_name "_dir_opened"
-            vim.cmd "do User DirOpened"
+            vim.api.nvim_exec_autocmds("User", { pattern = "DirOpened" })
             vim.api.nvim_exec_autocmds(args.event, { buffer = args.buf, data = args.data })
           end
         end,
@@ -145,7 +148,8 @@ function M.load_defaults()
         nested = true,
         callback = function(args)
           local buftype = vim.api.nvim_get_option_value("buftype", { buf = args.buf })
-          if not (vim.fn.expand "%" == "" or buftype == "nofile") then
+          local bufname = vim.api.nvim_buf_get_name(args.buf)
+          if not (bufname == "" or buftype == "nofile") then
             vim.api.nvim_del_augroup_by_name "_file_opened"
             vim.api.nvim_exec_autocmds("User", { pattern = "FileOpened" })
             require("lvim.lsp").setup()
@@ -168,6 +172,7 @@ local get_format_on_save_opts = function()
   return {
     pattern = lvim.format_on_save.pattern or defaults.pattern,
     timeout = lvim.format_on_save.timeout or defaults.timeout,
+    filter = lvim.format_on_save.filter or defaults.filter,
   }
 end
 
@@ -227,7 +232,9 @@ function M.enable_reload_config_on_save()
 end
 
 function M.enable_transparent_mode()
+  vim.api.nvim_create_augroup("lvim_transparent_mode", { clear = true })
   vim.api.nvim_create_autocmd("ColorScheme", {
+    group = "lvim_transparent_mode",
     pattern = "*",
     callback = function()
       local hl_groups = {
@@ -241,11 +248,14 @@ function M.enable_transparent_mode()
         "MsgArea",
       }
       for _, name in ipairs(hl_groups) do
-        vim.cmd(string.format("highlight %s ctermbg=none guibg=none", name))
+        local hl = vim.api.nvim_get_hl(0, { name = name, link = false })
+        hl.bg = nil
+        hl.ctermbg = nil
+        vim.api.nvim_set_hl(0, name, hl)
       end
     end,
   })
-  vim.opt.fillchars = "eob: "
+  vim.opt.fillchars:append { eob = " " }
 end
 
 --- Clean autocommand in a group if it exists
