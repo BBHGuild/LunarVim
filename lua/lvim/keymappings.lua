@@ -1,17 +1,7 @@
 local M = {}
 local Log = require "lvim.core.log"
 
-local generic_opts_any = { noremap = true, silent = true }
-
-local generic_opts = {
-  insert_mode = generic_opts_any,
-  normal_mode = generic_opts_any,
-  visual_mode = generic_opts_any,
-  visual_block_mode = generic_opts_any,
-  command_mode = generic_opts_any,
-  operator_pending_mode = generic_opts_any,
-  term_mode = { silent = true },
-}
+local default_opts = { noremap = true, silent = true }
 
 local mode_adapters = {
   insert_mode = "i",
@@ -23,10 +13,21 @@ local mode_adapters = {
   operator_pending_mode = "o",
 }
 
+local reverse_mode_adapters = {}
+for long_name, short_name in pairs(mode_adapters) do
+  reverse_mode_adapters[short_name] = long_name
+end
+
+local function nav(fn_name)
+  return function()
+    require("lvim.core.navigation")[fn_name]()
+  end
+end
+
 ---@class Keys
 ---@field insert_mode table
 ---@field normal_mode table
----@field terminal_mode table
+---@field term_mode table
 ---@field visual_mode table
 ---@field visual_block_mode table
 ---@field command_mode table
@@ -37,21 +38,8 @@ local defaults = {
     ["jj"] = "<Esc>",
     -- Move current line / block with Alt-j/k ala vscode.
     ["<A-j>"] = "<Esc>:m .+1<CR>==gi",
-    -- Move current line / block with Alt-j/k ala vscode.
     ["<A-k>"] = "<Esc>:m .-2<CR>==gi",
-    ["<C-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<C-S-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<M-H>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-S-h>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-L>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<M-S-l>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<C-e>"] = "<cmd>lua require('lvim.core.terminal').toggle_explorer()<CR>",
-    ["<C-p>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<C-f>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<M-f>"] = "<cmd>lua require('lvim.core.terminal').recent_files()<CR>",
-    ["<C-s>"] = "<cmd>lua require('lvim.core.terminal').live_grep()<CR>",
-    ["<C-g>"] = "<cmd>lua require('lvim.core.terminal').toggle_lazygit()<CR>",
-    ["<M-Space>"] = "<cmd>lua require('lvim.core.terminal').open_leader_menu()<CR>",
+    ["<M-Space>"] = nav "open_leader_menu",
   },
 
   normal_mode = {
@@ -60,25 +48,15 @@ local defaults = {
     ["]w"] = "<C-w>w",
     ["[w"] = "<C-w>W",
 
-    -- Buffer navigation (Shift-h/l, Ctrl-Tab buffer picker, and bracket navigation)
-    ["<S-l>"] = "<cmd>lua if pcall(vim.cmd, 'BufferLineCycleNext') then else vim.cmd('bnext') end<CR>",
-    ["<S-h>"] = "<cmd>lua if pcall(vim.cmd, 'BufferLineCyclePrev') then else vim.cmd('bprevious') end<CR>",
-    ["<M-H>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-S-h>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-L>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<M-S-l>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<C-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<C-S-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
+    -- Buffer navigation
+    ["<S-l>"] = function()
+      require("lvim.core.navigation").cycle_buffer "next"
+    end,
+    ["<S-h>"] = function()
+      require("lvim.core.navigation").cycle_buffer "prev"
+    end,
     ["]b"] = ":bnext<CR>",
     ["[b"] = ":bprevious<CR>",
-
-    -- Quick toggles / IDE shortcuts
-    ["<C-e>"] = "<cmd>lua require('lvim.core.terminal').toggle_explorer()<CR>",
-    ["<C-p>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<C-f>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<M-f>"] = "<cmd>lua require('lvim.core.terminal').recent_files()<CR>",
-    ["<C-s>"] = "<cmd>lua require('lvim.core.terminal').live_grep()<CR>",
-    ["<C-g>"] = "<cmd>lua require('lvim.core.terminal').toggle_lazygit()<CR>",
 
     -- Resize with arrows
     ["<C-Up>"] = ":resize -2<CR>",
@@ -93,7 +71,9 @@ local defaults = {
     -- QuickFix
     ["]q"] = ":cnext<CR>",
     ["[q"] = ":cprev<CR>",
-    ["<C-q>"] = ":call QuickFixToggle()<CR>",
+    ["<C-q>"] = function()
+      require("lvim.core.commands").toggle_quickfix()
+    end,
   },
 
   term_mode = {
@@ -105,22 +85,11 @@ local defaults = {
     ["<C-w>w"] = "<C-\\><C-N><C-w>w",
     ["<C-w>c"] = "<C-\\><C-N><C-w>c",
     ["<C-w>p"] = "<C-\\><C-N><C-w>p",
-    ["<C-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<C-S-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<M-H>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-S-h>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-L>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<M-S-l>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<C-e>"] = "<cmd>lua require('lvim.core.terminal').toggle_explorer()<CR>",
-    ["<C-p>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<C-f>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<M-f>"] = "<cmd>lua require('lvim.core.terminal').recent_files()<CR>",
-    ["<C-s>"] = "<cmd>lua require('lvim.core.terminal').live_grep()<CR>",
-    ["<C-g>"] = "<cmd>lua require('lvim.core.terminal').toggle_lazygit()<CR>",
-    ["<C-q>"] = "<C-\\><C-N>:call QuickFixToggle()<CR>",
-    ["<M-Space>"] = "<cmd>lua require('lvim.core.terminal').open_leader_menu()<CR>",
-    ["<C-n>"] = "<C-\\><C-N>",
-    ["<C-\\>"] = "<C-\\><C-N>",
+    ["<C-q>"] = function()
+      require("lvim.core.navigation").exit_active_mode()
+      require("lvim.core.commands").toggle_quickfix()
+    end,
+    ["<M-Space>"] = nav "open_leader_menu",
     ["<S-Esc>"] = "<C-\\><C-N>",
     ["<C-Esc>"] = "<C-\\><C-N>",
     ["<M-Esc>"] = "<C-\\><C-N>",
@@ -134,21 +103,6 @@ local defaults = {
     -- Better indenting
     ["<"] = "<gv",
     [">"] = ">gv",
-    ["<C-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<C-S-Tab>"] = "<cmd>lua require('lvim.core.terminal').open_buffer_picker()<CR>",
-    ["<M-H>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-S-h>"] = "<cmd>BufferLineMovePrev<CR>",
-    ["<M-L>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<M-S-l>"] = "<cmd>BufferLineMoveNext<CR>",
-    ["<C-e>"] = "<cmd>lua require('lvim.core.terminal').toggle_explorer()<CR>",
-    ["<C-p>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<C-f>"] = "<cmd>lua require('lvim.core.terminal').find_files()<CR>",
-    ["<M-f>"] = "<cmd>lua require('lvim.core.terminal').recent_files()<CR>",
-    ["<C-s>"] = "<cmd>lua require('lvim.core.terminal').live_grep()<CR>",
-    ["<C-g>"] = "<cmd>lua require('lvim.core.terminal').toggle_lazygit()<CR>",
-
-    -- ["p"] = '"0p',
-    -- ["P"] = '"0P',
   },
 
   visual_block_mode = {
@@ -158,7 +112,33 @@ local defaults = {
   },
 
   command_mode = {},
+
+  operator_pending_mode = {},
 }
+
+local cross_mode_shortcuts = {
+  ["<C-Tab>"] = nav "open_buffer_picker",
+  ["<C-S-Tab>"] = nav "open_buffer_picker",
+  ["<M-H>"] = function()
+    require("lvim.core.navigation").move_buffer "prev"
+  end,
+  ["<M-L>"] = function()
+    require("lvim.core.navigation").move_buffer "next"
+  end,
+  ["<C-e>"] = nav "toggle_explorer",
+  ["<C-p>"] = nav "find_files",
+  ["<M-f>"] = nav "recent_files",
+  ["<C-s>"] = nav "live_grep",
+  ["<C-g>"] = nav "toggle_lazygit",
+}
+
+-- Register cross-mode IDE shortcuts on visual_block_mode ("x", visual-only) rather than
+-- visual_mode ("v") so LuaSnip Select mode stays clean.
+for _, mode in ipairs { "insert_mode", "normal_mode", "term_mode", "visual_block_mode" } do
+  for key, rhs in pairs(cross_mode_shortcuts) do
+    defaults[mode][key] = rhs
+  end
+end
 
 if vim.fn.has "mac" == 1 then
   defaults.normal_mode["<A-Left>"] = defaults.normal_mode["<C-Left>"]
@@ -171,11 +151,14 @@ end
 function M.clear(keymaps)
   local default = M.get_defaults()
   for mode, mappings in pairs(keymaps) do
-    local translated_mode = mode_adapters[mode] and mode_adapters[mode] or mode
-    for key, _ in pairs(mappings) do
-      -- some plugins may override default bindings that the user hasn't manually overriden
-      if default[mode][key] ~= nil or (default[translated_mode] ~= nil and default[translated_mode][key] ~= nil) then
-        pcall(vim.api.nvim_del_keymap, translated_mode, key)
+    local translated_mode = mode_adapters[mode] or mode
+    local mode_defaults = default[mode] or default[reverse_mode_adapters[mode] or ""]
+    if mode_defaults then
+      for key, _ in pairs(mappings) do
+        -- some plugins may override default bindings that the user hasn't manually overriden
+        if mode_defaults[key] ~= nil then
+          pcall(vim.api.nvim_del_keymap, translated_mode, key)
+        end
       end
     end
   end
@@ -186,7 +169,7 @@ end
 -- @param key The key of keymap
 -- @param val Can be form as a mapping or tuple of mapping and user defined opt
 function M.set_keymaps(mode, key, val)
-  local opt = generic_opts[mode] or generic_opts_any
+  local opt = default_opts
   if type(val) == "table" then
     opt = val[2]
     val = val[1]

@@ -1,4 +1,23 @@
 local M = {}
+
+local function jump_diagnostic(count)
+  if vim.diagnostic.jump then
+    vim.diagnostic.jump { count = count, float = true }
+  elseif count > 0 then
+    vim.diagnostic.goto_next { float = true }
+  else
+    vim.diagnostic.goto_prev { float = true }
+  end
+end
+
+local function get_nvim_log_path()
+  local env_log = vim.env.NVIM_LOG_FILE
+  if env_log and env_log ~= "" then
+    return env_log
+  end
+  return vim.fs.joinpath(vim.fn.stdpath "log", "log")
+end
+
 M.config = function()
   lvim.builtin.which_key = {
     ---@usage disable which-key completely [not recommended]
@@ -103,8 +122,8 @@ M.config = function()
       },
       g = {
         name = "Git",
-        r = { "<cmd>Gitsigns reset_hunk<cr>", "Reset Hunk" },
-        s = { "<cmd>Gitsigns stage_hunk<cr>", "Stage Hunk" },
+        r = { ":Gitsigns reset_hunk<cr>", "Reset Hunk" },
+        s = { ":Gitsigns stage_hunk<cr>", "Stage Hunk" },
       },
     },
     mappings = {
@@ -115,7 +134,7 @@ M.config = function()
       ["c"] = { "<cmd>BufferKill<CR>", "Close Buffer" },
       ["f"] = {
         function()
-          require("lvim.core.telescope.custom-finders").find_project_files()
+          require("lvim.core.navigation").find_files()
         end,
         "Find File",
       },
@@ -126,12 +145,16 @@ M.config = function()
       b = {
         name = "Buffers",
         j = { "<cmd>BufferLinePick<cr>", "Jump" },
-        f = { "<cmd>Telescope buffers<cr>", "Find" },
+        f = {
+          function()
+            require("lvim.core.navigation").open_buffer_picker()
+          end,
+          "Find",
+        },
         b = { "<cmd>BufferLineCyclePrev<cr>", "Previous" },
         n = { "<cmd>BufferLineCycleNext<cr>", "Next" },
         r = { "<cmd>TerminalRename<cr>", "Rename Terminal" },
         W = { "<cmd>noautocmd w<cr>", "Save without formatting (noautocmd)" },
-        -- w = { "<cmd>BufferWipeout<cr>", "Wipeout" }, -- TODO: implement this for bufferline
         e = {
           "<cmd>BufferLinePickClose<cr>",
           "Pick which buffer to close",
@@ -171,21 +194,13 @@ M.config = function()
         name = "Plugins",
         i = { "<cmd>Lazy install<cr>", "Install" },
         s = { "<cmd>Lazy sync<cr>", "Sync" },
-        S = { "<cmd>Lazy clear<cr>", "Status" },
+        S = { "<cmd>Lazy home<cr>", "Status" },
         c = { "<cmd>Lazy clean<cr>", "Clean" },
         u = { "<cmd>Lazy update<cr>", "Update" },
         p = { "<cmd>Lazy profile<cr>", "Profile" },
         l = { "<cmd>Lazy log<cr>", "Log" },
         d = { "<cmd>Lazy debug<cr>", "Debug" },
       },
-
-      -- " Available Debug Adapters:
-      -- "   https://microsoft.github.io/debug-adapter-protocol/implementors/adapters/
-      -- " Adapter configuration and installation instructions:
-      -- "   https://github.com/mfussenegger/nvim-dap/wiki/Debug-Adapter-installation
-      -- " Debug Adapter protocol:
-      -- "   https://microsoft.github.io/debug-adapter-protocol/
-      -- " Debugging
       g = {
         name = "Git",
         g = { "<cmd>lua require 'lvim.core.terminal'.lazygit_toggle()<cr>", "Lazygit" },
@@ -222,11 +237,15 @@ M.config = function()
         i = { "<cmd>LspInfo<cr>", "Info" },
         I = { "<cmd>Mason<cr>", "Mason Info" },
         j = {
-          "<cmd>lua vim.diagnostic.jump({count=1, float=true})<cr>",
+          function()
+            jump_diagnostic(1)
+          end,
           "Next Diagnostic",
         },
         k = {
-          "<cmd>lua vim.diagnostic.jump({count=-1, float=true})<cr>",
+          function()
+            jump_diagnostic(-1)
+          end,
           "Prev Diagnostic",
         },
         l = { "<cmd>lua vim.lsp.codelens.run()<cr>", "CodeLens Action" },
@@ -240,9 +259,11 @@ M.config = function()
         e = { "<cmd>Telescope quickfix<cr>", "Telescope Quickfix" },
       },
       L = {
-        name = "+LunarVim",
+        name = "LunarVim",
         c = {
-          "<cmd>edit " .. get_config_dir() .. "/config.lua<cr>",
+          function()
+            vim.cmd.edit(get_config_dir() .. "/config.lua")
+          end,
           "Edit config.lua",
         },
         d = { "<cmd>LvimDocs<cr>", "View LunarVim's docs" },
@@ -264,25 +285,43 @@ M.config = function()
           "View LunarVim's changelog",
         },
         l = {
-          name = "+logs",
+          name = "Logs",
           d = {
-            "<cmd>lua require('lvim.core.terminal').toggle_log_view(require('lvim.core.log').get_path())<cr>",
+            function()
+              require("lvim.core.terminal").toggle_log_view(require("lvim.core.log").get_path())
+            end,
             "view default log",
           },
           D = {
-            "<cmd>lua vim.fn.execute('edit ' .. require('lvim.core.log').get_path())<cr>",
+            function()
+              vim.cmd.edit(require("lvim.core.log").get_path())
+            end,
             "Open the default logfile",
           },
           l = {
-            "<cmd>lua require('lvim.core.terminal').toggle_log_view(vim.lsp.get_log_path())<cr>",
+            function()
+              require("lvim.core.terminal").toggle_log_view(vim.lsp.get_log_path())
+            end,
             "view lsp log",
           },
-          L = { "<cmd>lua vim.fn.execute('edit ' .. vim.lsp.get_log_path())<cr>", "Open the LSP logfile" },
+          L = {
+            function()
+              vim.cmd.edit(vim.lsp.get_log_path())
+            end,
+            "Open the LSP logfile",
+          },
           n = {
-            "<cmd>lua require('lvim.core.terminal').toggle_log_view(os.getenv('NVIM_LOG_FILE'))<cr>",
+            function()
+              require("lvim.core.terminal").toggle_log_view(get_nvim_log_path())
+            end,
             "view neovim log",
           },
-          N = { "<cmd>edit $NVIM_LOG_FILE<cr>", "Open the Neovim logfile" },
+          N = {
+            function()
+              vim.cmd.edit(get_nvim_log_path())
+            end,
+            "Open the Neovim logfile",
+          },
         },
         r = { "<cmd>LvimReload<cr>", "Reload LunarVim's configuration" },
         u = { "<cmd>LvimUpdate<cr>", "Update LunarVim" },
@@ -291,20 +330,37 @@ M.config = function()
         name = "Search",
         b = { "<cmd>Telescope git_branches<cr>", "Checkout branch" },
         c = { "<cmd>Telescope colorscheme<cr>", "Colorscheme" },
-        f = { "<cmd>Telescope find_files<cr>", "Find File" },
+        f = {
+          function()
+            local ok, builtin = pcall(require, "telescope.builtin")
+            if ok then
+              require("lvim.core.navigation").focus_main_window()
+              builtin.find_files()
+            else
+              vim.notify("Telescope is not available", vim.log.levels.WARN)
+            end
+          end,
+          "Find File",
+        },
         h = { "<cmd>Telescope help_tags<cr>", "Find Help" },
         H = { "<cmd>Telescope highlights<cr>", "Find highlight groups" },
         M = { "<cmd>Telescope man_pages<cr>", "Man Pages" },
-        r = { "<cmd>Telescope oldfiles<cr>", "Open Recent File" },
+        r = {
+          function()
+            require("lvim.core.navigation").recent_files()
+          end,
+          "Open Recent File",
+        },
         R = { "<cmd>Telescope registers<cr>", "Registers" },
-        t = { "<cmd>Telescope live_grep<cr>", "Text" },
+        t = {
+          function()
+            require("lvim.core.navigation").live_grep()
+          end,
+          "Text",
+        },
         k = { "<cmd>Telescope keymaps<cr>", "Keymaps" },
         C = { "<cmd>Telescope commands<cr>", "Commands" },
         l = { "<cmd>Telescope resume<cr>", "Resume last search" },
-        p = {
-          "<cmd>lua require('telescope.builtin').colorscheme({enable_preview = true})<cr>",
-          "Colorscheme with Preview",
-        },
       },
       T = {
         name = "Treesitter",

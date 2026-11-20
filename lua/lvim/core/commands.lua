@@ -1,21 +1,27 @@
 local M = {}
 
-vim.cmd [[
-  function! QuickFixToggle()
-    if empty(filter(getwininfo(), 'v:val.quickfix'))
-      copen
-    else
-      cclose
-    endif
-  endfunction
-]]
+function M.toggle_quickfix()
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local info = vim.fn.getwininfo(win)[1]
+    if info and info.quickfix == 1 and info.loclist == 0 then
+      vim.cmd "cclose"
+      return
+    end
+  end
+  vim.cmd "copen"
+end
 
 M.defaults = {
   {
+    name = "QuickFixToggle",
+    fn = M.toggle_quickfix,
+  },
+  {
     name = "BufferKill",
-    fn = function()
-      require("lvim.core.bufferline").buf_kill "bd"
+    fn = function(opts)
+      require("lvim.core.bufferline").buf_kill("bd", nil, opts and opts.bang)
     end,
+    opts = { bang = true },
   },
   {
     name = "TerminalRename",
@@ -26,7 +32,7 @@ M.defaults = {
       end
       require("lvim.core.terminal").rename_terminal(0, arg)
     end,
-    opts = { nargs = "?" },
+    opts = { nargs = "*" },
   },
   {
     name = "LvimToggleFormatOnSave",
@@ -44,14 +50,10 @@ M.defaults = {
     name = "LvimDocs",
     fn = function()
       local documentation_url = "https://www.lunarvim.org/docs/beginners-guide"
-      if vim.fn.has "mac" == 1 or vim.fn.has "macunix" == 1 then
-        vim.fn.execute("!open " .. documentation_url)
-      elseif vim.fn.has "win32" == 1 or vim.fn.has "win64" == 1 then
-        vim.fn.execute("!start " .. documentation_url)
-      elseif vim.fn.has "unix" == 1 then
-        vim.fn.execute("!xdg-open " .. documentation_url)
+      if vim.ui.open then
+        vim.ui.open(documentation_url)
       else
-        vim.notify "Opening docs in a browser is not supported on your OS"
+        vim.notify("Opening docs in a browser is not supported on your OS", vim.log.levels.WARN)
       end
     end,
   },
@@ -94,7 +96,7 @@ M.defaults = {
   {
     name = "LvimOpenlog",
     fn = function()
-      vim.fn.execute("edit " .. require("lvim.core.log").get_path())
+      vim.cmd.edit(require("lvim.core.log").get_path())
     end,
   },
 }
