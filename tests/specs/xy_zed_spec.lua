@@ -39,6 +39,34 @@ describe("xy-zed colorscheme", function()
     local cursor_nr = vim.api.nvim_get_hl(0, { name = "CursorLineNr" })
     -- Signature emerald green light #059669 (decimal 366185)
     assert.equal(366185, cursor_nr.fg)
+
+    -- TabLineFill and PanelHeading should match light sidebar (#eceef1 = 15527665), never dark charcoal
+    local tabline_fill = vim.api.nvim_get_hl(0, { name = "TabLineFill" })
+    assert.equal(15527665, tabline_fill.bg)
+
+    local panel_heading = vim.api.nvim_get_hl(0, { name = "PanelHeading" })
+    assert.equal(15527665, panel_heading.bg)
+    assert.is_true(panel_heading.bold)
+
+    -- BufferLine selected indicator must have Normal.bg (#fafbfc = 16448508), not NONE
+    local bl_indicator = vim.api.nvim_get_hl(0, { name = "BufferLineIndicatorSelected" })
+    assert.equal(16448508, bl_indicator.bg)
+    assert.equal(366185, bl_indicator.fg)
+
+    -- BufferLine inactive parts must share unified bg_dark (#eceef1 = 15527665)
+    local bl_bg = vim.api.nvim_get_hl(0, { name = "BufferLineBackground" })
+    local bl_close = vim.api.nvim_get_hl(0, { name = "BufferLineCloseButton" })
+    local bl_sep = vim.api.nvim_get_hl(0, { name = "BufferLineSeparator" })
+    assert.equal(15527665, bl_bg.bg)
+    assert.equal(15527665, bl_close.bg)
+    assert.equal(15527665, bl_sep.bg)
+
+    -- ColorColumn and inline markdown code should use light surface (#f1f3f5 = 15856629)
+    local color_col = vim.api.nvim_get_hl(0, { name = "ColorColumn" })
+    assert.equal(15856629, color_col.bg)
+
+    local md_inline = vim.api.nvim_get_hl(0, { name = "@text.literal.markdown_inline" })
+    assert.equal(15856629, md_inline.bg)
   end)
 
   it("should load lualine themes properly", function()

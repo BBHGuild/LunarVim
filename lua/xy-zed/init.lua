@@ -57,6 +57,22 @@ function M.load(variant)
   local c = palette.get(variant)
   set_terminal_colors(c)
   theme.set_highlights(variant)
+
+  if package.loaded["bufferline.highlights"] and package.loaded["bufferline.config"] then
+    pcall(function()
+      local bl_hl = require("bufferline.highlights")
+      local bl_cfg = require("bufferline.config")
+      bl_hl.reset_icon_hl_cache()
+      bl_hl.set_all(bl_cfg.update_highlights())
+    end)
+  end
+
+  if package.loaded["lualine"] then
+    package.loaded["lualine.themes.xy-zed"] = nil
+    pcall(function()
+      require("lualine").refresh()
+    end)
+  end
 end
 
 ---Setup function compatible with standard plugin managers

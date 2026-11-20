@@ -12,6 +12,17 @@ local function diff_source()
   end
 end
 
+local function get_diff_color(kind)
+  local is_light = vim.o.background == "light"
+  if kind == "added" then
+    return is_light and "#1a7f37" or colors.green
+  elseif kind == "modified" then
+    return is_light and "#9a6700" or colors.yellow
+  elseif kind == "removed" then
+    return is_light and "#cf222e" or colors.red
+  end
+end
+
 local branch = lvim.icons.git.Branch
 
 if lvim.colorscheme == "lunar" then
@@ -47,9 +58,9 @@ return {
     },
     padding = { left = 2, right = 1 },
     diff_color = {
-      added = { fg = colors.green },
-      modified = { fg = colors.yellow },
-      removed = { fg = colors.red },
+      added = { fg = get_diff_color "added" },
+      modified = { fg = get_diff_color "modified" },
+      removed = { fg = get_diff_color "removed" },
     },
     cond = nil,
   },
@@ -66,7 +77,9 @@ return {
       end
       return ""
     end,
-    color = { fg = colors.green },
+    color = function()
+      return { fg = get_diff_color "added" }
+    end,
     cond = conditions.hide_in_width,
   },
   diagnostics = {
@@ -87,7 +100,7 @@ return {
     color = function()
       local buf = vim.api.nvim_get_current_buf()
       local ts = vim.treesitter.highlighter.active[buf]
-      return { fg = ts and not vim.tbl_isempty(ts) and colors.green or colors.red }
+      return { fg = ts and not vim.tbl_isempty(ts) and get_diff_color "added" or get_diff_color "removed" }
     end,
     cond = conditions.hide_in_width,
   },
