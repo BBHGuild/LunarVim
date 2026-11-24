@@ -73,18 +73,96 @@ end
 
 ---Open the Telescope buffer picker from an active editing window
 M.open_buffer_picker = function()
+  local cur_ft = vim.bo.filetype
+  if cur_ft == "TelescopePrompt" then
+    return
+  end
+  if cur_ft == "TelescopeResults" or cur_ft == "TelescopePreview" then
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "TelescopePrompt" then
+        vim.api.nvim_set_current_win(win)
+        return
+      end
+    end
+  end
+
+  local has_listed = false
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+      has_listed = true
+      break
+    end
+  end
+  if not has_listed then
+    vim.notify("No open buffers yet", vim.log.levels.INFO, { title = "Buffers" })
+    return
+  end
+
   with_telescope(function(builtin)
     builtin.buffers()
   end)
 end
 
----Toggle NvimTree file explorer from any mode
+---Toggle NvimTree file explorer from any mode, rooted at the current submodule/project
 M.toggle_explorer = function()
+  local is_visible = false
+  local view_mod = package.loaded["nvim-tree.view"]
+  if view_mod and view_mod.is_visible then
+    is_visible = view_mod.is_visible()
+  end
+
+  local target_dir = nil
+  if not is_visible then
+    target_dir = require("lvim.core.terminal").resolve_project_root()
+  end
+
   M.exit_active_mode()
-  if vim.fn.exists ":NvimTreeToggle" == 2 then
-    vim.cmd "NvimTreeToggle"
-  else
-    vim.notify("NvimTree is not available", vim.log.levels.WARN)
+
+  local ok_api, api = pcall(require, "nvim-tree.api")
+  if not ok_api then
+    if vim.fn.exists ":NvimTreeToggle" == 2 then
+      vim.cmd "NvimTreeToggle"
+    else
+      vim.notify("NvimTree is not available", vim.log.levels.WARN)
+    end
+    return
+  end
+
+  local ok_view, view = pcall(require, "nvim-tree.view")
+  if ok_view and view.is_visible() then
+    api.tree.close()
+    return
+  end
+
+  local toggle_opts = {}
+  local has_target = target_dir and vim.fn.isdirectory(target_dir) == 1
+  if has_target then
+    local ok_core, core = pcall(require, "nvim-tree.core")
+    local current_root = ok_core and core.get_cwd and core.get_cwd() or nil
+    if not current_root or current_root ~= target_dir then
+      toggle_opts.path = target_dir
+    end
+  end
+
+  local ok_lib, lib = pcall(require, "nvim-tree.lib")
+  local prev_respect = ok_lib and lib.respect_buf_cwd or nil
+  if has_target and ok_lib and prev_respect then
+    lib.respect_buf_cwd = false
+  end
+  local ok_toggle, toggle_err = pcall(api.tree.toggle, toggle_opts)
+  if has_target and ok_lib and prev_respect ~= nil then
+    lib.respect_buf_cwd = prev_respect
+  end
+  if not ok_toggle then
+    vim.notify("Failed to toggle NvimTree: " .. tostring(toggle_err), vim.log.levels.WARN)
+    return
+  end
+
+  if has_target then
+    local ok_core, core = pcall(require, "nvim-tree.core")
+    if ok_core and core.get_cwd and core.get_cwd() ~= target_dir then
+      pcall(api.tree.change_root, target_dir)
+    end
   end
 end
 
@@ -110,9 +188,9 @@ M.recent_files = function()
 end
 
 ---Toggle Lazygit floating terminal from any mode
-M.toggle_lazygit = function()
-  M.exit_active_mode()
-  require("lvim.core.terminal").lazygit_toggle()
+---@param opts? { use_root?: boolean }
+M.toggle_lazygit = function(opts)
+  require("lvim.core.terminal").lazygit_toggle(opts)
 end
 
 ---Cycle to next/previous buffer via bufferline with native fallback

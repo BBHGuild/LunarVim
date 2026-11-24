@@ -264,6 +264,91 @@ describe("fork core modules", function()
         assert.equal(navigation[name], terminal[name])
       end
     end)
+
+    it("resolves submodule git and project roots from files and live terminal buffers", function()
+      local tmp = vim.fn.tempname()
+      local sub = tmp .. "/sub-mod"
+      local sub_src = sub .. "/src"
+      local incident = tmp .. "/incident-a"
+      local incident_src = incident .. "/src"
+      vim.fn.mkdir(tmp .. "/.git", "p")
+      vim.fn.mkdir(sub_src, "p")
+      vim.fn.mkdir(incident_src, "p")
+      -- Submodule uses a .git file rather than a directory
+      vim.fn.writefile({ "gitdir: ../.git/modules/sub-mod" }, sub .. "/.git")
+      vim.fn.writefile({ "[profile.default]" }, incident .. "/foundry.toml")
+      local sub_file = sub_src .. "/Token.sol"
+      local incident_file = incident_src .. "/Exploit.sol"
+      vim.fn.writefile({ "// sub" }, sub_file)
+      vim.fn.writefile({ "// incident" }, incident_file)
+
+      local orig_patterns = lvim.builtin.project.patterns
+      lvim.builtin.project.patterns = { ".git", "foundry.toml" }
+
+      local ok, err = pcall(function()
+        -- Regular file inside submodule resolves both git and project root to submodule
+        local fbuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(fbuf, sub_file)
+        assert.equal(sub, terminal.resolve_git_root(false, fbuf))
+        assert.equal(sub, terminal.resolve_project_root(fbuf))
+        assert.equal(vim.fn.getcwd(), terminal.resolve_git_root(true, fbuf))
+
+        -- Regular file inside foundry.toml incident subdir resolves project root to incident, git root to umbrella
+        local ibuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(ibuf, incident_file)
+        assert.equal(incident, terminal.resolve_project_root(ibuf))
+        assert.equal(tmp, terminal.resolve_git_root(false, ibuf))
+
+        -- Terminal buffer name fallback resolves submodule cwd
+        local tbuf = make_fake_term_buf("term://" .. sub_src .. "//999999:/bin/sh", true)
+        assert.equal(sub_src, terminal.get_terminal_cwd(tbuf))
+        assert.equal(sub, terminal.resolve_git_root(false, tbuf))
+        assert.equal(sub, terminal.resolve_project_root(tbuf))
+
+        -- Live terminal buffer: /proc/<pid>/cwd reflects cd into submodule
+        local live_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_win_set_buf(0, live_buf)
+        local job_id = vim.fn.termopen({ "sh", "-c", "cd " .. vim.fn.shellescape(sub_src) .. " && sleep 5" }, {
+          cwd = tmp,
+        })
+        assert.is_true(job_id > 0)
+        local resolved_cwd = nil
+        vim.wait(1000, function()
+          resolved_cwd = terminal.get_terminal_cwd(live_buf)
+          return resolved_cwd == sub_src
+        end, 20)
+        assert.equal(sub_src, resolved_cwd)
+        assert.equal(sub, terminal.resolve_git_root(false, live_buf))
+        assert.equal(sub, terminal.resolve_project_root(live_buf))
+        pcall(vim.fn.jobstop, job_id)
+      end)
+
+      lvim.builtin.project.patterns = orig_patterns
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("guards open_buffer_picker when no listed buffers exist", function()
+      local orig_notify = vim.notify
+      local orig_list_bufs = vim.api.nvim_list_bufs
+      local notices = {}
+
+      local ok, err = pcall(function()
+        vim.api.nvim_list_bufs = function()
+          return {}
+        end
+        vim.notify = function(msg, level)
+          notices[#notices + 1] = { msg = msg, level = level }
+        end
+        navigation.open_buffer_picker()
+        assert.equal(1, #notices)
+        assert.is_truthy(notices[1].msg:find "No open buffers")
+      end)
+
+      vim.notify = orig_notify
+      vim.api.nvim_list_bufs = orig_list_bufs
+      assert.is_true(ok, tostring(err))
+    end)
   end)
 
   describe("lvim.core.bufferline", function()

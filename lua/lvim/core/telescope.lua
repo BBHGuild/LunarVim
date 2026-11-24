@@ -74,8 +74,8 @@ local function get_bufferline_positions()
   local pos = {}
   local ok, bl = pcall(require, "bufferline")
   if ok and bl.get_elements then
-    local res = bl.get_elements()
-    if res and res.elements then
+    local ok_el, res = pcall(bl.get_elements)
+    if ok_el and res and res.elements then
       for idx, elem in ipairs(res.elements) do
         if elem.id then
           pos[elem.id] = idx

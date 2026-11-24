@@ -139,7 +139,12 @@ M.config = function()
         "Find File",
       },
       ["h"] = { "<cmd>nohlsearch<CR>", "No Highlight" },
-      ["e"] = { "<cmd>NvimTreeToggle<CR>", "Explorer" },
+      ["e"] = {
+        function()
+          require("lvim.core.navigation").toggle_explorer()
+        end,
+        "Explorer",
+      },
       ["r"] = { "<cmd>LvimReload<CR>", "Reload Configuration" },
       ["R"] = { "<cmd>LvimReload<CR>", "Reload Configuration" },
       b = {
@@ -203,7 +208,18 @@ M.config = function()
       },
       g = {
         name = "Git",
-        g = { "<cmd>lua require 'lvim.core.terminal'.lazygit_toggle()<cr>", "Lazygit" },
+        g = {
+          function()
+            require("lvim.core.terminal").lazygit_toggle()
+          end,
+          "Lazygit",
+        },
+        G = {
+          function()
+            require("lvim.core.terminal").lazygit_toggle { use_root = true }
+          end,
+          "Lazygit (workspace root)",
+        },
         j = { "<cmd>lua require 'gitsigns'.nav_hunk('next', {navigation_message = false})<cr>", "Next Hunk" },
         k = { "<cmd>lua require 'gitsigns'.nav_hunk('prev', {navigation_message = false})<cr>", "Prev Hunk" },
         l = { "<cmd>lua require 'gitsigns'.blame_line()<cr>", "Blame" },

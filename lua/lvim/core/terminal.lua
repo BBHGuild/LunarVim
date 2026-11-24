@@ -24,6 +24,10 @@ end)()
 local label_snapshot = nil
 local log_counts = {}
 local next_log_count = 200
+local lazygit_state = {
+  term = nil,
+  dir = nil,
+}
 
 M.invalidate_terminal_cache = function()
   label_snapshot = nil
@@ -187,32 +191,57 @@ M.toggle_log_view = function(logfile)
   log_view:toggle(layout.size, term_opts.direction)
 end
 
-M.lazygit_toggle = function()
-  if vim.fn.executable "lazygit" ~= 1 then
-    vim.notify("lazygit is not installed", vim.log.levels.WARN)
+local function ensure_terminal_insert(term)
+  if not term then
     return
   end
-  local Terminal = require("toggleterm.terminal").Terminal
-  local lazygit = Terminal:new {
-    cmd = "lazygit",
-    hidden = true,
-    direction = "float",
-    float_opts = {
-      border = "none",
-      width = 100000,
-      height = 100000,
-      zindex = 200,
-    },
-    on_open = function(_)
+  if term.__state then
+    term.__state.mode = "i"
+  end
+  local function enter_insert()
+    if
+      term:is_open()
+      and term.window
+      and vim.api.nvim_win_is_valid(term.window)
+      and vim.api.nvim_get_current_win() == term.window
+      and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "t"
+    then
       vim.cmd "startinsert!"
-    end,
-    count = 99,
-  }
-  lazygit:toggle()
+    end
+  end
+  enter_insert()
+  vim.schedule(enter_insert)
 end
 
-local function terminal_base_key(info)
-  return info.custom_name or (info.dir_name .. ":" .. info.shell_name)
+local function read_proc_cwd(pid)
+  if type(pid) ~= "number" or pid <= 0 or not (uv and uv.fs_readlink) then
+    return nil
+  end
+  -- Prefer foreground process group leader (handles subshells inside a terminal buffer)
+  local stat_file = io.open("/proc/" .. tostring(pid) .. "/stat", "r")
+  if stat_file then
+    local stat = stat_file:read "*a"
+    stat_file:close()
+    if stat then
+      local after_comm = stat:match ".*%)%s+(.*)"
+      if after_comm then
+        -- Fields after ') ': state(1) ppid(2) pgrp(3) session(4) tty_nr(5) tpgid(6)
+        local tpgid = tonumber(after_comm:match "^%S+%s+%S+%s+%S+%s+%S+%s+%S+%s+(%-?%d+)")
+        if tpgid and tpgid > 0 and tpgid ~= pid then
+          local fg_cwd = uv.fs_readlink("/proc/" .. tostring(tpgid) .. "/cwd")
+          if fg_cwd and fg_cwd ~= "" and vim.fn.isdirectory(fg_cwd) == 1 then
+            return fg_cwd
+          end
+        end
+      end
+    end
+  end
+
+  local proc_cwd = uv.fs_readlink("/proc/" .. tostring(pid) .. "/cwd")
+  if proc_cwd and proc_cwd ~= "" and vim.fn.isdirectory(proc_cwd) == 1 then
+    return proc_cwd
+  end
+  return nil
 end
 
 local function is_terminal_buf(bufnr)
@@ -226,6 +255,239 @@ local function is_terminal_buf(bufnr)
   return true, raw_name
 end
 
+---Resolve the live working directory of a terminal buffer (uncached)
+---@param bufnr? integer
+---@return string?
+M.get_terminal_cwd = function(bufnr)
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  local is_term, raw_name = is_terminal_buf(bufnr)
+  if not is_term then
+    return nil
+  end
+
+  local ok_pid, pid = pcall(vim.api.nvim_buf_get_var, bufnr, "terminal_job_pid")
+  if ok_pid then
+    local cwd = read_proc_cwd(pid)
+    if cwd then
+      return cwd
+    end
+  end
+
+  local parsed_cwd = raw_name:match "^term://(.-)//%d+:"
+  if parsed_cwd and parsed_cwd ~= "" then
+    if parsed_cwd:sub(1, 1) == "~" then
+      parsed_cwd = vim.fn.expand(parsed_cwd)
+    end
+    if vim.fn.isdirectory(parsed_cwd) == 1 then
+      return parsed_cwd
+    end
+  end
+
+  return nil
+end
+
+---Resolve the active starting directory from the current buffer (file, terminal, NvimTree, or lir)
+---@param bufnr? integer
+---@return string
+M.resolve_context_dir = function(bufnr)
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return vim.fn.getcwd()
+  end
+
+  local ft = vim.bo[bufnr].filetype
+  if ft == "NvimTree" then
+    local ok_api, api = pcall(require, "nvim-tree.api")
+    if ok_api then
+      local node = api.tree.get_node_under_cursor()
+      if node and node.absolute_path then
+        local dir = vim.fn.isdirectory(node.absolute_path) == 1 and node.absolute_path
+          or vim.fn.fnamemodify(node.absolute_path, ":h")
+        if dir and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
+          return dir
+        end
+      end
+    end
+    local ok_core, core = pcall(require, "nvim-tree.core")
+    local root = ok_core and core.get_cwd and core.get_cwd() or nil
+    if root and root ~= "" and vim.fn.isdirectory(root) == 1 then
+      return root
+    end
+  elseif ft == "lir" then
+    local ok_lir, lir = pcall(require, "lir")
+    local ctx = ok_lir and lir.get_context and lir.get_context() or nil
+    if ctx and ctx.dir and ctx.dir ~= "" and vim.fn.isdirectory(ctx.dir) == 1 then
+      return strip_trailing_sep(ctx.dir)
+    end
+  elseif is_terminal_buf(bufnr) then
+    local term_cwd = M.get_terminal_cwd(bufnr)
+    if term_cwd then
+      return term_cwd
+    end
+  elseif vim.bo[bufnr].buftype == "" then
+    local bufname = vim.api.nvim_buf_get_name(bufnr)
+    if bufname ~= "" and not bufname:match "^%a+://" then
+      local dir = vim.fn.isdirectory(bufname) == 1 and bufname or vim.fn.fnamemodify(bufname, ":p:h")
+      if dir and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
+        return dir
+      end
+    end
+  end
+
+  return vim.fn.getcwd()
+end
+
+---Resolve the nearest git repository/submodule root for the current buffer context
+---@param use_root? boolean When true, always use the workspace root (`getcwd()`)
+---@param bufnr? integer
+---@return string
+M.resolve_git_root = function(use_root, bufnr)
+  if use_root then
+    return vim.fn.getcwd()
+  end
+
+  local start_dir = M.resolve_context_dir(bufnr)
+  local git_marker = vim.fs.find(".git", { path = start_dir, upward = true })[1]
+  if git_marker then
+    return vim.fs.dirname(git_marker)
+  end
+  return vim.fn.getcwd()
+end
+
+---Resolve the nearest project/submodule root for the current buffer context
+---@param bufnr? integer
+---@return string
+M.resolve_project_root = function(bufnr)
+  local start_dir = M.resolve_context_dir(bufnr)
+  local patterns = (lvim and lvim.builtin and lvim.builtin.project and lvim.builtin.project.patterns) or { ".git" }
+  local markers = {}
+  for _, pat in ipairs(patterns) do
+    if type(pat) == "string" and pat ~= "" and not pat:find "[*?=%[%]!<>^]" then
+      markers[#markers + 1] = pat
+    end
+  end
+  if #markers == 0 then
+    markers = { ".git" }
+  end
+
+  local found = vim.fs.find(markers, { path = start_dir, upward = true })[1]
+  if found then
+    return vim.fs.dirname(found)
+  end
+  if vim.fn.isdirectory(start_dir) == 1 then
+    return start_dir
+  end
+  return vim.fn.getcwd()
+end
+
+local TERM_ESC = vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true)
+local NORMAL_ESC = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+local UNWIND_MODES = {
+  t = TERM_ESC,
+  i = NORMAL_ESC,
+  v = NORMAL_ESC,
+  V = NORMAL_ESC,
+  ["\22"] = NORMAL_ESC,
+  s = NORMAL_ESC,
+  S = NORMAL_ESC,
+  ["\19"] = NORMAL_ESC,
+}
+
+local function do_lazygit_toggle(use_root, precomputed_dir)
+  if lazygit_state.term and lazygit_state.term:is_open() then
+    lazygit_state.term:toggle()
+    return
+  end
+
+  local target_dir = precomputed_dir or M.resolve_git_root(use_root)
+
+  if lazygit_state.term then
+    local is_alive = lazygit_state.term.bufnr
+      and vim.api.nvim_buf_is_valid(lazygit_state.term.bufnr)
+      and lazygit_state.term.job_id
+      and vim.fn.jobwait({ lazygit_state.term.job_id }, 0)[1] == -1
+    if is_alive and lazygit_state.dir == target_dir then
+      if lazygit_state.term.__state then
+        lazygit_state.term.__state.mode = "i"
+      end
+      lazygit_state.term:toggle()
+      ensure_terminal_insert(lazygit_state.term)
+      return
+    end
+    pcall(function()
+      lazygit_state.term:shutdown()
+    end)
+    lazygit_state.term = nil
+    lazygit_state.dir = nil
+  end
+
+  local toggleterm_terminal = require "toggleterm.terminal"
+  local stale = toggleterm_terminal.get and toggleterm_terminal.get(99, true)
+  if stale then
+    pcall(function()
+      stale:shutdown()
+    end)
+  end
+
+  local Terminal = toggleterm_terminal.Terminal
+  local lazygit = Terminal:new {
+    cmd = "lazygit",
+    dir = target_dir,
+    hidden = true,
+    direction = "float",
+    float_opts = {
+      border = "none",
+      width = 100000,
+      height = 100000,
+      zindex = 200,
+    },
+    on_open = function(term)
+      ensure_terminal_insert(term)
+    end,
+    on_exit = function(_)
+      lazygit_state.term = nil
+      lazygit_state.dir = nil
+    end,
+    count = 99,
+  }
+  lazygit_state.term = lazygit
+  lazygit_state.dir = target_dir
+  lazygit:toggle()
+  ensure_terminal_insert(lazygit)
+end
+
+---@param opts? { use_root?: boolean }
+M.lazygit_toggle = function(opts)
+  if vim.fn.executable "lazygit" ~= 1 then
+    vim.notify("lazygit is not installed", vim.log.levels.WARN)
+    return
+  end
+
+  local use_root = opts and opts.use_root or false
+  local mode = vim.api.nvim_get_mode().mode
+  local escape_seq = UNWIND_MODES[mode:sub(1, 1)]
+  if escape_seq then
+    -- Let Neovim cleanly unwind terminal_enter()/insert mode before opening/closing the float;
+    -- calling startinsert! inside an active terminal-mode callback leaves the new float stuck in nt.
+    local target_dir = not (lazygit_state.term and lazygit_state.term:is_open()) and M.resolve_git_root(use_root) or nil
+    vim.api.nvim_feedkeys(escape_seq, "n", false)
+    vim.schedule(function()
+      do_lazygit_toggle(use_root, target_dir)
+    end)
+    return
+  end
+
+  do_lazygit_toggle(use_root, nil)
+end
+
+local function terminal_base_key(info)
+  return info.custom_name or (info.dir_name .. ":" .. info.shell_name)
+end
+
 local function compute_terminal_info(bufnr)
   local is_term, raw_name = is_terminal_buf(bufnr)
   if not is_term then
@@ -234,11 +496,8 @@ local function compute_terminal_info(bufnr)
 
   local dir
   local ok_pid, pid = pcall(vim.api.nvim_buf_get_var, bufnr, "terminal_job_pid")
-  if ok_pid and type(pid) == "number" and pid > 0 and uv and uv.fs_readlink then
-    local proc_cwd = uv.fs_readlink("/proc/" .. tostring(pid) .. "/cwd")
-    if proc_cwd and proc_cwd ~= "" then
-      dir = proc_cwd
-    end
+  if ok_pid then
+    dir = read_proc_cwd(pid)
   end
 
   if not dir or dir == "" then
