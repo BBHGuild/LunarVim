@@ -160,6 +160,7 @@ function M.load_defaults()
   }
 
   M.define_autocmds(definitions)
+  require("lvim.core.split-winbar").setup()
 end
 
 local get_format_on_save_opts = function()

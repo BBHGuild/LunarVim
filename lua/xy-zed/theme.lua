@@ -48,6 +48,12 @@ theme.set_highlights = function(variant)
   hl(0, "PanelHeading", { fg = c.fg_dark, bg = c.bg_dark, bold = true })
   hl(0, "WinBar", { fg = c.fg_dark, bg = c.bg })
   hl(0, "WinBarNC", { fg = c.fg_inactive, bg = c.bg })
+  hl(0, "WinBarActive", { fg = c.fg, bg = c.bg_surface, bold = true })
+  hl(0, "WinBarActiveIndicator", { fg = c.accent, bg = c.bg_surface, bold = true })
+  hl(0, "WinBarActiveModified", { fg = c.accent, bg = c.bg_surface })
+  hl(0, "WinBarInactive", { fg = c.fg_dark, bg = c.bg_dark })
+  hl(0, "WinBarInactiveIndicator", { fg = c.border, bg = c.bg_dark })
+  hl(0, "WinBarInactiveModified", { fg = c.yellow, bg = c.bg_dark })
   hl(0, "Search", { fg = c.fg, bg = c.bg_search })
   hl(0, "IncSearch", { fg = c.bg, bg = c.yellow, bold = true })
   hl(0, "CurSearch", { link = "IncSearch" })
@@ -381,7 +387,7 @@ theme.set_highlights = function(variant)
 
   local bl_states = {
     { suffix = "", bg = c.bg_dark, fg = c.fg_dark, muted = c.fg_inactive, bold = nil },
-    { suffix = "Visible", bg = c.bg_surface, fg = c.fg_dark, muted = c.fg_inactive, bold = nil },
+    { suffix = "Visible", bg = c.bg_surface, fg = c.fg, muted = c.fg_dark, bold = nil },
     { suffix = "Selected", bg = c.bg, fg = c.fg, muted = c.fg_dark, bold = true },
   }
   local bl_diags = {
@@ -393,10 +399,11 @@ theme.set_highlights = function(variant)
   for _, s in ipairs(bl_states) do
     local suf, bg, bold = s.suffix, s.bg, s.bold
     local is_sel = suf == "Selected"
+    local ind_fg = is_sel and c.accent or (suf == "Visible" and c.teal or c.border)
     hl(0, "BufferLineBuffer" .. suf, { fg = s.fg, bg = bg, bold = bold })
     hl(0, "BufferLineCloseButton" .. suf, { fg = s.muted, bg = bg })
     hl(0, "BufferLineSeparator" .. suf, { fg = c.border, bg = bg })
-    hl(0, "BufferLineIndicator" .. suf, { fg = is_sel and c.accent or c.border, bg = bg })
+    hl(0, "BufferLineIndicator" .. suf, { fg = ind_fg, bg = bg })
     hl(0, "BufferLineModified" .. suf, { fg = is_sel and c.accent or c.yellow, bg = bg })
     hl(0, "BufferLineDuplicate" .. suf, { fg = s.muted, bg = bg, italic = not is_sel or nil })
     hl(0, "BufferLineNumbers" .. suf, { fg = suf == "" and s.muted or s.fg, bg = bg, bold = bold })

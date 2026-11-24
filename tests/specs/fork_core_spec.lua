@@ -3,6 +3,7 @@ local commands = require "lvim.core.commands"
 local compat = require "lvim.compat"
 local keymappings = require "lvim.keymappings"
 local navigation = require "lvim.core.navigation"
+local split_winbar = require "lvim.core.split-winbar"
 local terminal = require "lvim.core.terminal"
 
 local function ensure_lspconfig_rtp()
@@ -347,6 +348,80 @@ describe("fork core modules", function()
 
       vim.notify = orig_notify
       vim.api.nvim_list_bufs = orig_list_bufs
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("shows constant-height split winbars only for 2+ main splits and formats files, duplicates, and terminals", function()
+      local orig_bc_active = lvim.builtin.breadcrumbs.active
+      local orig_colors = vim.g.colors_name
+      lvim.builtin.breadcrumbs.active = false
+      pcall(vim.cmd.colorscheme, "xy-zed")
+
+      local ok, err = pcall(function()
+        local b1 = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(b1, "/tmp/proj/src/Factory.sol")
+        local b2 = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(b2, "/tmp/proj/test/Factory.sol")
+        local tbuf = make_fake_term_buf("term:///tmp/proj/v2//123:/bin/zsh", true)
+
+        local win1 = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(win1, b1)
+        split_winbar.refresh()
+        assert.equal("", vim.wo[win1].winbar)
+
+        -- Adding an auxiliary dock (NvimTree) with only 1 main window must NOT enable winbar
+        vim.cmd "split"
+        local aux_win = vim.api.nvim_get_current_win()
+        local aux_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.bo[aux_buf].filetype = "NvimTree"
+        vim.api.nvim_win_set_buf(aux_win, aux_buf)
+        split_winbar.refresh()
+        assert.equal("", vim.wo[win1].winbar)
+        assert.equal("", vim.wo[aux_win].winbar)
+        vim.api.nvim_win_close(aux_win, true)
+
+        -- Opening a second main split enables winbar on BOTH splits (including terminal buffers!)
+        vim.api.nvim_set_current_win(win1)
+        vim.cmd "vsplit"
+        local win2 = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(win2, tbuf)
+        split_winbar.refresh()
+        assert.equal(split_winbar.WINBAR_EXPR, vim.wo[win1].winbar)
+        assert.equal(split_winbar.WINBAR_EXPR, vim.wo[win2].winbar)
+
+        -- Active terminal split renders its clean terminal label with active highlight
+        vim.g.statusline_winid = win2
+        local active_term_bar = split_winbar.render()
+        assert.is_truthy(active_term_bar:find "v2 %(zsh%)")
+        assert.is_truthy(active_term_bar:find "WinBarActive")
+
+        -- Inactive file split renders its filename with inactive highlight
+        vim.g.statusline_winid = win1
+        local inactive_file_bar = split_winbar.render()
+        assert.is_truthy(inactive_file_bar:find "Factory%.sol")
+        assert.is_truthy(inactive_file_bar:find "WinBarInactive")
+
+        -- Switching win2 from terminal to a file with the same basename disambiguates with parent dir
+        -- and keeps winbar set (no height toggle)
+        vim.api.nvim_win_set_buf(win2, b2)
+        split_winbar.refresh()
+        assert.equal(split_winbar.WINBAR_EXPR, vim.wo[win2].winbar)
+        vim.g.statusline_winid = win1
+        assert.is_truthy(split_winbar.render():find "src/Factory%.sol")
+        vim.g.statusline_winid = win2
+        assert.is_truthy(split_winbar.render():find "test/Factory%.sol")
+
+        -- Closing back down to 1 main split clears winbar
+        vim.api.nvim_win_close(win2, true)
+        split_winbar.refresh()
+        assert.equal("", vim.wo[win1].winbar)
+      end)
+
+      vim.g.statusline_winid = nil
+      lvim.builtin.breadcrumbs.active = orig_bc_active
+      if orig_colors and orig_colors ~= "" then
+        pcall(vim.cmd.colorscheme, orig_colors)
+      end
       assert.is_true(ok, tostring(err))
     end)
   end)

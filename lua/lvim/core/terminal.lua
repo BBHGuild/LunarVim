@@ -683,6 +683,7 @@ M.rename_terminal = function(bufnr, new_name, on_done)
     vim.b[bufnr].term_custom_name = trimmed ~= "" and trimmed or nil
     M.invalidate_terminal_cache()
     pcall(vim.cmd.redrawtabline)
+    pcall(vim.cmd, "redrawstatus")
     if on_done then
       pcall(on_done, bufnr, vim.b[bufnr].term_custom_name)
     end
