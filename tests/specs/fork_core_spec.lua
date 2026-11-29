@@ -351,6 +351,117 @@ describe("fork core modules", function()
       assert.is_true(ok, tostring(err))
     end)
 
+    it("preserves mouse wheel passthrough and zero scrolloff on the lazygit terminal", function()
+      local orig_executable = vim.fn.executable
+      local orig_toggleterm = package.loaded["toggleterm.terminal"]
+      local saved_up = vim.fn.maparg("<ScrollWheelUp>", "t", false, true)
+      local saved_down = vim.fn.maparg("<ScrollWheelDown>", "t", false, true)
+      local lg_buf = track_buf(vim.api.nvim_create_buf(false, true))
+      local lg_win = nil
+      local fake_term = nil
+
+      local ok, err = pcall(function()
+        vim.keymap.set("t", "<ScrollWheelUp>", "<C-\\><C-n><ScrollWheelUp>", { noremap = true })
+        vim.keymap.set("t", "<ScrollWheelDown>", "<C-\\><C-n><ScrollWheelDown>", { noremap = true })
+
+        vim.fn.executable = function(bin)
+          if bin == "lazygit" then
+            return 1
+          end
+          return orig_executable(bin)
+        end
+
+        package.loaded["toggleterm.terminal"] = {
+          get = function()
+            return nil
+          end,
+          Terminal = {
+            new = function(_, spec)
+              local obj = {
+                bufnr = lg_buf,
+                window = nil,
+                job_id = nil,
+                _open = false,
+                on_open = spec.on_open,
+                on_exit = spec.on_exit,
+                is_open = function(self)
+                  return self._open
+                end,
+                toggle = function(self)
+                  if self._open then
+                    self._open = false
+                    if self.window and vim.api.nvim_win_is_valid(self.window) then
+                      vim.api.nvim_win_close(self.window, true)
+                    end
+                    self.window = nil
+                  else
+                    lg_win = vim.api.nvim_open_win(lg_buf, true, {
+                      relative = "editor",
+                      row = 0,
+                      col = 0,
+                      width = 40,
+                      height = 10,
+                    })
+                    vim.wo[lg_win].scrolloff = 8
+                    vim.wo[lg_win].sidescrolloff = 8
+                    self.window = lg_win
+                    self._open = true
+                    if self.on_open then
+                      self.on_open(self)
+                    end
+                  end
+                end,
+                shutdown = function(self)
+                  if self._open then
+                    self:toggle()
+                  end
+                end,
+              }
+              fake_term = obj
+              return obj
+            end,
+          },
+        }
+
+        terminal.lazygit_toggle { use_root = true }
+        assert.is_not_nil(fake_term)
+        assert.is_true(fake_term:is_open())
+        assert.equal(0, vim.wo[lg_win].scrolloff)
+        assert.equal(0, vim.wo[lg_win].sidescrolloff)
+
+        local buf_maps = {}
+        for _, m in ipairs(vim.api.nvim_buf_get_keymap(lg_buf, "t")) do
+          buf_maps[m.lhs] = m
+        end
+        for _, key in ipairs { "<ScrollWheelUp>", "<ScrollWheelDown>", "<ScrollWheelLeft>", "<ScrollWheelRight>" } do
+          assert.is_not_nil(buf_maps[key], "expected buffer-local t-mode passthrough for " .. key)
+          assert.equal(key, buf_maps[key].rhs)
+          assert.equal(1, buf_maps[key].noremap)
+        end
+
+        -- Close and clean up module state
+        terminal.lazygit_toggle { use_root = true }
+        if fake_term.on_exit then
+          fake_term.on_exit(fake_term)
+        end
+      end)
+
+      if lg_win and vim.api.nvim_win_is_valid(lg_win) then
+        pcall(vim.api.nvim_win_close, lg_win, true)
+      end
+      vim.fn.executable = orig_executable
+      package.loaded["toggleterm.terminal"] = orig_toggleterm
+      pcall(vim.keymap.del, "t", "<ScrollWheelUp>")
+      pcall(vim.keymap.del, "t", "<ScrollWheelDown>")
+      if saved_up and not vim.tbl_isempty(saved_up) and saved_up.rhs then
+        vim.keymap.set("t", "<ScrollWheelUp>", saved_up.rhs, { noremap = saved_up.noremap == 1 })
+      end
+      if saved_down and not vim.tbl_isempty(saved_down) and saved_down.rhs then
+        vim.keymap.set("t", "<ScrollWheelDown>", saved_down.rhs, { noremap = saved_down.noremap == 1 })
+      end
+      assert.is_true(ok, tostring(err))
+    end)
+
     it("shows constant-height split winbars only for 2+ main splits and formats files, duplicates, and terminals", function()
       local orig_bc_active = lvim.builtin.breadcrumbs.active
       local orig_colors = vim.g.colors_name

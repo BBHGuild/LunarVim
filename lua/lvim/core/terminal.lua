@@ -191,6 +191,29 @@ M.toggle_log_view = function(logfile)
   log_view:toggle(layout.size, term_opts.direction)
 end
 
+local LAZYGIT_SCROLL_PASSTHROUGH_KEYS = {
+  "<ScrollWheelUp>",
+  "<ScrollWheelDown>",
+  "<ScrollWheelLeft>",
+  "<ScrollWheelRight>",
+}
+
+local function configure_lazygit_terminal(term)
+  if not term then
+    return
+  end
+  if term.bufnr and vim.api.nvim_buf_is_valid(term.bufnr) then
+    local opts = { buffer = term.bufnr, noremap = true, silent = true }
+    for _, lhs in ipairs(LAZYGIT_SCROLL_PASSTHROUGH_KEYS) do
+      vim.keymap.set("t", lhs, lhs, opts)
+    end
+  end
+  if term.window and vim.api.nvim_win_is_valid(term.window) then
+    vim.wo[term.window].scrolloff = 0
+    vim.wo[term.window].sidescrolloff = 0
+  end
+end
+
 local function ensure_terminal_insert(term)
   if not term then
     return
@@ -446,6 +469,7 @@ local function do_lazygit_toggle(use_root, precomputed_dir)
       zindex = 200,
     },
     on_open = function(term)
+      configure_lazygit_terminal(term)
       ensure_terminal_insert(term)
     end,
     on_exit = function(_)
