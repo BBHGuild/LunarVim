@@ -13,6 +13,29 @@ return {
     ---@usage filter func to select client
     filter = require("lvim.lsp.utils").format_filter,
   },
+  save_on_focus_change = {
+    ---@usage boolean: auto-save modified file buffers on focus change (Default: true)
+    enabled = true,
+    ---@usage string|string[] pattern used for matching files to auto-save (Default: '*')
+    pattern = "*",
+    ---@usage string[] filetypes to exclude from auto-saving
+    exclude_filetypes = {
+      "gitcommit",
+      "gitrebase",
+      "hgcommit",
+      "svn",
+      "oil",
+      "neo-tree",
+      "NvimTree",
+      "TelescopePrompt",
+      "toggleterm",
+      "alpha",
+      "lazy",
+      "mason",
+      "qf",
+      "help",
+    },
+  },
   keys = {},
 
   use_icons = true,

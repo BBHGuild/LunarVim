@@ -41,6 +41,12 @@ M.defaults = {
     end,
   },
   {
+    name = "LvimToggleSaveOnFocusChange",
+    fn = function()
+      require("lvim.core.autocmds").toggle_save_on_focus_change()
+    end,
+  },
+  {
     name = "LvimInfo",
     fn = function()
       require("lvim.core.info").toggle_popup(vim.bo.filetype)

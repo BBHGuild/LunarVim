@@ -81,6 +81,8 @@ function M:load(config_path)
   if lvim.reload_config_on_save then
     autocmds.enable_reload_config_on_save()
   end
+
+  autocmds.configure_save_on_focus_change()
 end
 
 --- Override the configuration with a user provided one

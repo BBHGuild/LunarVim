@@ -1,3 +1,4 @@
+local autocmds = require "lvim.core.autocmds"
 local bufferline = require "lvim.core.bufferline"
 local commands = require "lvim.core.commands"
 local compat = require "lvim.compat"
@@ -736,6 +737,269 @@ describe("fork core modules", function()
       assert.is_table(trace_lsp.cmd)
       assert.is_function(trace_lsp.root_dir)
       assert.is_table(configs.trace_lsp)
+    end)
+  end)
+
+  describe("lvim.core.autocmds save_on_focus_change", function()
+    local orig_save_cfg
+    local tmp_dirs
+
+    local function make_tmp_dir()
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, "p")
+      tmp_dirs[#tmp_dirs + 1] = dir
+      return dir
+    end
+
+    before_each(function()
+      orig_save_cfg = vim.deepcopy(lvim.save_on_focus_change)
+      tmp_dirs = {}
+      lvim.save_on_focus_change = vim.deepcopy(require("lvim.config.defaults").save_on_focus_change)
+      autocmds.configure_save_on_focus_change()
+    end)
+
+    after_each(function()
+      lvim.save_on_focus_change = orig_save_cfg
+      autocmds.configure_save_on_focus_change()
+      for _, dir in ipairs(tmp_dirs) do
+        vim.fn.delete(dir, "rf")
+      end
+    end)
+
+    it("is enabled by default and saves modified files on BufLeave, WinLeave, TabLeave, and FocusLost", function()
+      assert.is_true(lvim.save_on_focus_change.enabled)
+      assert.is_true(autocmds.is_save_on_focus_change_enabled())
+
+      local dir = make_tmp_dir()
+      local file_a = dir .. "/a.lua"
+      local file_b = dir .. "/b.lua"
+      local file_c = dir .. "/c.lua"
+      vim.fn.writefile({ "a0" }, file_a)
+      vim.fn.writefile({ "b0" }, file_b)
+      vim.fn.writefile({ "c0" }, file_c)
+
+      -- BufLeave (switching buffers in the same window)
+      vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+      local buf_a = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_buf_set_lines(buf_a, 0, -1, false, { "a1" })
+      assert.is_true(vim.bo[buf_a].modified)
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file_b))
+      local buf_b = track_buf(vim.api.nvim_get_current_buf())
+      assert.is_false(vim.bo[buf_a].modified)
+      assert.same({ "a1" }, vim.fn.readfile(file_a))
+
+      -- WinLeave (switching splits)
+      vim.api.nvim_buf_set_lines(buf_b, 0, -1, false, { "b1" })
+      vim.cmd("vsplit " .. vim.fn.fnameescape(file_c))
+      local buf_c = track_buf(vim.api.nvim_get_current_buf())
+      assert.is_false(vim.bo[buf_b].modified)
+      assert.same({ "b1" }, vim.fn.readfile(file_b))
+
+      -- TabLeave (opening / switching tabs)
+      vim.api.nvim_buf_set_lines(buf_c, 0, -1, false, { "c1" })
+      vim.cmd "tabnew"
+      track_buf(vim.api.nvim_get_current_buf())
+      assert.is_false(vim.bo[buf_c].modified)
+      assert.same({ "c1" }, vim.fn.readfile(file_c))
+
+      -- FocusLost saves all modified buffers even when focus is on another buffer
+      vim.api.nvim_buf_set_lines(buf_a, 0, -1, false, { "a2" })
+      vim.api.nvim_buf_set_lines(buf_b, 0, -1, false, { "b2" })
+      assert.is_true(vim.bo[buf_a].modified)
+      assert.is_true(vim.bo[buf_b].modified)
+
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_false(vim.bo[buf_a].modified)
+      assert.is_false(vim.bo[buf_b].modified)
+      assert.same({ "a2" }, vim.fn.readfile(file_a))
+      assert.same({ "b2" }, vim.fn.readfile(file_b))
+    end)
+
+    it("saves while in Insert mode on FocusLost without leaving Insert mode", function()
+      local dir = make_tmp_dir()
+      local file = dir .. "/insert.lua"
+      vim.fn.writefile({ "orig" }, file)
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file))
+      local buf = track_buf(vim.api.nvim_get_current_buf())
+
+      local mode_before, mode_after
+      vim.keymap.set("i", "<F9>", function()
+        mode_before = vim.api.nvim_get_mode().mode
+        vim.api.nvim_exec_autocmds("FocusLost", {})
+        mode_after = vim.api.nvim_get_mode().mode
+      end, { buffer = buf })
+
+      local keys = vim.api.nvim_replace_termcodes("ihello<F9> world<Esc>", true, false, true)
+      vim.api.nvim_feedkeys(keys, "tx", false)
+
+      assert.equal("i", mode_before)
+      assert.equal("i", mode_after)
+      assert.same({ "helloorig" }, vim.fn.readfile(file))
+      assert.same({ "hello worldorig" }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    end)
+
+    it("skips unnamed, special, readonly, excluded filetype, URI, missing-parent, and opted-out buffers", function()
+      local dir = make_tmp_dir()
+
+      -- Unnamed modified buffer
+      local unnamed = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.api.nvim_win_set_buf(0, unnamed)
+      vim.api.nvim_buf_set_lines(unnamed, 0, -1, false, { "draft" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[unnamed].modified)
+
+      -- Special buftype=nofile
+      local scratch = track_buf(vim.api.nvim_create_buf(true, true))
+      vim.api.nvim_buf_set_name(scratch, dir .. "/scratch.txt")
+      vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { "scratch" })
+      vim.bo[scratch].modified = true
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.equal(0, vim.fn.filereadable(dir .. "/scratch.txt"))
+
+      -- Readonly buffer
+      local ro_file = dir .. "/readonly.txt"
+      vim.fn.writefile({ "ro0" }, ro_file)
+      vim.cmd("edit " .. vim.fn.fnameescape(ro_file))
+      local ro_buf = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_buf_set_lines(ro_buf, 0, -1, false, { "ro1" })
+      vim.bo[ro_buf].readonly = true
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[ro_buf].modified)
+      assert.same({ "ro0" }, vim.fn.readfile(ro_file))
+
+      -- Excluded filetype (gitcommit)
+      local commit_file = dir .. "/COMMIT_EDITMSG"
+      vim.fn.writefile({ "initial" }, commit_file)
+      vim.cmd("edit " .. vim.fn.fnameescape(commit_file))
+      local commit_buf = track_buf(vim.api.nvim_get_current_buf())
+      vim.bo[commit_buf].filetype = "gitcommit"
+      vim.api.nvim_buf_set_lines(commit_buf, 0, -1, false, { "wip commit" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[commit_buf].modified)
+      assert.same({ "initial" }, vim.fn.readfile(commit_file))
+
+      -- Missing parent directory
+      local missing_file = dir .. "/does_not_exist/new.lua"
+      vim.cmd("edit " .. vim.fn.fnameescape(missing_file))
+      local missing_buf = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_buf_set_lines(missing_buf, 0, -1, false, { "content" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[missing_buf].modified)
+      assert.equal(0, vim.fn.filereadable(missing_file))
+
+      -- URI scheme buffer (e.g. fugitive://) even if buftype is empty
+      local uri_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.api.nvim_buf_set_name(uri_buf, "fugitive://" .. dir .. "/.git//0/file.lua")
+      vim.api.nvim_buf_set_lines(uri_buf, 0, -1, false, { "virtual" })
+      vim.bo[uri_buf].modified = true
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[uri_buf].modified)
+
+      -- Buffer-local opt-out flag
+      local optout_file = dir .. "/optout.lua"
+      vim.fn.writefile({ "orig" }, optout_file)
+      vim.cmd("edit " .. vim.fn.fnameescape(optout_file))
+      local optout_buf = track_buf(vim.api.nvim_get_current_buf())
+      vim.b[optout_buf].lvim_disable_save_on_focus_change = true
+      vim.api.nvim_buf_set_lines(optout_buf, 0, -1, false, { "edited" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[optout_buf].modified)
+      assert.same({ "orig" }, vim.fn.readfile(optout_file))
+    end)
+
+    it("respects custom pattern on both BufLeave and FocusLost", function()
+      lvim.save_on_focus_change.pattern = { "*.lua" }
+      autocmds.configure_save_on_focus_change()
+
+      local dir = make_tmp_dir()
+      local lua_file = dir .. "/app.lua"
+      local txt_file = dir .. "/notes.txt"
+      vim.fn.writefile({ "lua0" }, lua_file)
+      vim.fn.writefile({ "txt0" }, txt_file)
+
+      vim.cmd("edit " .. vim.fn.fnameescape(lua_file))
+      local lua_buf = track_buf(vim.api.nvim_get_current_buf())
+      vim.cmd("vsplit " .. vim.fn.fnameescape(txt_file))
+      local txt_buf = track_buf(vim.api.nvim_get_current_buf())
+
+      -- Focus is on txt_buf (non-matching); edit both buffers and fire FocusLost
+      vim.api.nvim_buf_set_lines(lua_buf, 0, -1, false, { "lua1" })
+      vim.api.nvim_buf_set_lines(txt_buf, 0, -1, false, { "txt1" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+
+      assert.is_false(vim.bo[lua_buf].modified)
+      assert.same({ "lua1" }, vim.fn.readfile(lua_file))
+      assert.is_true(vim.bo[txt_buf].modified)
+      assert.same({ "txt0" }, vim.fn.readfile(txt_file))
+
+      -- Leaving txt_buf to lua_buf also does not save txt_buf
+      vim.cmd "wincmd h"
+      assert.is_true(vim.bo[txt_buf].modified)
+      assert.same({ "txt0" }, vim.fn.readfile(txt_file))
+    end)
+
+    it("does not save discarded changes on :q! or :BufferKill!", function()
+      local dir = make_tmp_dir()
+      local file_a = dir .. "/keep.lua"
+      local file_b = dir .. "/discard_q.lua"
+      local file_c = dir .. "/discard_kill.lua"
+      vim.fn.writefile({ "a0" }, file_a)
+      vim.fn.writefile({ "b0" }, file_b)
+      vim.fn.writefile({ "c0" }, file_c)
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      -- :q! on a split should not save the buffer being quit
+      vim.cmd("vsplit " .. vim.fn.fnameescape(file_b))
+      local buf_b = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_buf_set_lines(buf_b, 0, -1, false, { "b_discarded" })
+      vim.cmd "q!"
+      assert.same({ "b0" }, vim.fn.readfile(file_b))
+
+      -- :BufferKill! (force) should not save the discarded buffer
+      vim.cmd("edit " .. vim.fn.fnameescape(file_c))
+      local buf_c = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_buf_set_lines(buf_c, 0, -1, false, { "c_discarded" })
+      bufferline.buf_kill("bd", buf_c, true)
+      assert.same({ "c0" }, vim.fn.readfile(file_c))
+    end)
+
+    it("supports disabling via config and toggling via LvimToggleSaveOnFocusChange", function()
+      commands.load(commands.defaults)
+
+      local dir = make_tmp_dir()
+      local file = dir .. "/toggle.lua"
+      vim.fn.writefile({ "v0" }, file)
+      vim.cmd("edit " .. vim.fn.fnameescape(file))
+      local buf = track_buf(vim.api.nvim_get_current_buf())
+
+      -- Disable via config boolean
+      lvim.save_on_focus_change = false
+      autocmds.configure_save_on_focus_change()
+      assert.is_false(autocmds.is_save_on_focus_change_enabled())
+
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "v1" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[buf].modified)
+      assert.same({ "v0" }, vim.fn.readfile(file))
+
+      -- Toggle back on via user command
+      vim.cmd "LvimToggleSaveOnFocusChange"
+      assert.is_true(autocmds.is_save_on_focus_change_enabled())
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_false(vim.bo[buf].modified)
+      assert.same({ "v1" }, vim.fn.readfile(file))
+
+      -- Toggle off via user command
+      vim.cmd "LvimToggleSaveOnFocusChange"
+      assert.is_false(autocmds.is_save_on_focus_change_enabled())
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "v2" })
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      assert.is_true(vim.bo[buf].modified)
+      assert.same({ "v1" }, vim.fn.readfile(file))
     end)
   end)
 end)

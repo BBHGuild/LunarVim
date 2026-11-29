@@ -246,8 +246,11 @@ function M.buf_kill(kill_command, bufnr, force)
     return api.nvim_win_get_buf(win) == bufnr
   end, api.nvim_list_wins())
 
+  local prev_disable_autosave
   if force then
     kill_command = kill_command .. "!"
+    prev_disable_autosave = vim.b[bufnr].lvim_disable_save_on_focus_change
+    vim.b[bufnr].lvim_disable_save_on_focus_change = true
   end
 
   -- Get list of active buffers
@@ -276,6 +279,9 @@ function M.buf_kill(kill_command, bufnr, force)
   if api.nvim_buf_is_valid(bufnr) and bo[bufnr].buflisted then
     local ok, err = pcall(vim.cmd, fmt("%s %d", kill_command, bufnr))
     if not ok then
+      if force and api.nvim_buf_is_valid(bufnr) then
+        vim.b[bufnr].lvim_disable_save_on_focus_change = prev_disable_autosave
+      end
       vim.notify("Failed to close buffer: " .. tostring(err), vim.log.levels.WARN)
     end
   end
