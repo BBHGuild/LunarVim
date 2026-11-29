@@ -167,6 +167,7 @@ function M.load_defaults()
 
   M.define_autocmds(definitions)
   M.configure_save_on_focus_change()
+  require("lvim.core.markdown_format").configure()
   require("lvim.core.session").configure()
   require("lvim.core.split-winbar").setup()
 end
@@ -187,12 +188,33 @@ end
 
 function M.enable_format_on_save()
   local opts = get_format_on_save_opts()
-  vim.api.nvim_create_augroup("lsp_format_on_save", {})
+  vim.api.nvim_create_augroup("lsp_format_on_save", { clear = true })
   vim.api.nvim_create_autocmd("BufWritePre", {
     group = "lsp_format_on_save",
     pattern = opts.pattern,
-    callback = function()
-      require("lvim.lsp.utils").format { timeout_ms = opts.timeout, filter = opts.filter }
+    callback = function(args)
+      local buf = args.buf
+      if vim.api.nvim_buf_is_valid(buf) and vim.b[buf]._lvim_formatted_in_write then
+        return
+      end
+      require("lvim.lsp.utils").format { bufnr = buf, timeout_ms = opts.timeout, filter = opts.filter }
+      if vim.api.nvim_buf_is_valid(buf) then
+        vim.b[buf]._lvim_formatted_in_write = true
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(buf) then
+            vim.b[buf]._lvim_formatted_in_write = nil
+          end
+        end)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWritePost", {
+    group = "lsp_format_on_save",
+    pattern = opts.pattern,
+    callback = function(args)
+      if vim.api.nvim_buf_is_valid(args.buf) then
+        vim.b[args.buf]._lvim_formatted_in_write = nil
+      end
     end,
   })
   Log:debug "enabled format-on-save"
@@ -401,6 +423,7 @@ function M.enable_save_on_focus_change()
   vim.api.nvim_create_autocmd({ "BufLeave", "WinLeave", "TabLeave" }, {
     group = SAVE_ON_FOCUS_CHANGE_GROUP,
     pattern = "*",
+    nested = true,
     desc = "Auto-save modified buffer when switching focus inside Neovim",
     callback = function(args)
       if exiting or quitting_bufs[args.buf] then
@@ -413,6 +436,7 @@ function M.enable_save_on_focus_change()
   vim.api.nvim_create_autocmd("FocusLost", {
     group = SAVE_ON_FOCUS_CHANGE_GROUP,
     pattern = "*",
+    nested = true,
     desc = "Auto-save modified buffers when Neovim loses focus",
     callback = function()
       if exiting then

@@ -83,6 +83,7 @@ function M:load(config_path)
   end
 
   autocmds.configure_save_on_focus_change()
+  require("lvim.core.markdown_format").configure()
   require("lvim.core.session").configure()
 end
 

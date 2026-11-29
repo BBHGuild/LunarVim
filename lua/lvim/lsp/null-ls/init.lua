@@ -11,6 +11,7 @@ function M.setup()
 
   local default_opts = require("lvim.lsp").get_common_opts()
   null_ls.setup(vim.tbl_deep_extend("force", default_opts, lvim.lsp.null_ls.setup))
+  require("lvim.core.markdown_format").register_prettier()
 end
 
 return M

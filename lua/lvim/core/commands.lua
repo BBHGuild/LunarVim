@@ -41,6 +41,12 @@ M.defaults = {
     end,
   },
   {
+    name = "LvimToggleMarkdownFormatOnSave",
+    fn = function()
+      require("lvim.core.markdown_format").toggle()
+    end,
+  },
+  {
     name = "LvimToggleSaveOnFocusChange",
     fn = function()
       require("lvim.core.autocmds").toggle_save_on_focus_change()

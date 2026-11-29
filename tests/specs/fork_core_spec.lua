@@ -3,6 +3,7 @@ local bufferline = require "lvim.core.bufferline"
 local commands = require "lvim.core.commands"
 local compat = require "lvim.compat"
 local keymappings = require "lvim.keymappings"
+local markdown_format = require "lvim.core.markdown_format"
 local navigation = require "lvim.core.navigation"
 local session = require "lvim.core.session"
 local split_winbar = require "lvim.core.split-winbar"
@@ -1498,6 +1499,226 @@ describe("fork core modules", function()
       end)
       vim.api.nvim_list_uis = orig_list_uis
       assert.is_true(ok_gate, tostring(gate_err))
+    end)
+  end)
+
+  describe("lvim.core.markdown_format", function()
+    local uv = vim.uv or vim.loop
+    local orig_md_cfg
+    local orig_save_cfg
+    local tmp_dirs
+
+    local function make_tmp_dir()
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, "p")
+      tmp_dirs[#tmp_dirs + 1] = dir
+      return (uv.fs_realpath(dir) or dir):gsub("[/\\]+$", "")
+    end
+
+    local function make_fake_prettier(project_dir, script_body)
+      local bin_dir = project_dir .. "/node_modules/.bin"
+      vim.fn.mkdir(bin_dir, "p")
+      local bin_path = bin_dir .. "/prettier"
+      vim.fn.writefile(vim.split(script_body, "\n", { plain = true }), bin_path)
+      vim.fn.setfperm(bin_path, "rwxr-xr-x")
+      return bin_path
+    end
+
+    before_each(function()
+      orig_md_cfg = vim.deepcopy(lvim.markdown_format_on_save)
+      orig_save_cfg = vim.deepcopy(lvim.save_on_focus_change)
+      tmp_dirs = {}
+      lvim.markdown_format_on_save = vim.deepcopy(require("lvim.config.defaults").markdown_format_on_save)
+      lvim.save_on_focus_change = vim.deepcopy(require("lvim.config.defaults").save_on_focus_change)
+      markdown_format.configure()
+      autocmds.configure_save_on_focus_change()
+    end)
+
+    after_each(function()
+      lvim.markdown_format_on_save = orig_md_cfg
+      lvim.save_on_focus_change = orig_save_cfg
+      markdown_format.configure()
+      autocmds.configure_save_on_focus_change()
+      for _, dir in ipairs(tmp_dirs) do
+        vim.fn.delete(dir, "rf")
+      end
+    end)
+
+    it("detects project Prettier configs and defaults to 90-char prose wrapping otherwise", function()
+      local root = make_tmp_dir()
+      local nested = root .. "/docs"
+      vim.fn.mkdir(nested, "p")
+      local md_file = nested .. "/guide.md"
+      vim.fn.writefile({ "# Guide" }, md_file)
+
+      -- No config anywhere upward -> default 90-char prose wrap args
+      assert.is_false(markdown_format.has_prettier_config(md_file))
+      assert.same({ "--prose-wrap", "always", "--print-width", "90" }, markdown_format.get_prettier_extra_args(md_file))
+
+      -- package.json without "prettier" key does not count as Prettier config
+      vim.fn.writefile({ '{"name": "demo"}' }, root .. "/package.json")
+      assert.is_false(markdown_format.has_prettier_config(md_file))
+
+      -- package.json with "prettier" key defers to project config
+      vim.fn.writefile({ '{"name": "demo", "prettier": {"printWidth": 100}}' }, root .. "/package.json")
+      assert.is_true(markdown_format.has_prettier_config(md_file))
+      assert.same({}, markdown_format.get_prettier_extra_args(md_file))
+
+      -- Remove package.json prettier key and test .prettierrc detection
+      vim.fn.writefile({ '{"name": "demo"}' }, root .. "/package.json")
+      assert.is_false(markdown_format.has_prettier_config(md_file))
+      vim.fn.writefile({ '{"proseWrap": "preserve"}' }, root .. "/.prettierrc")
+      assert.is_true(markdown_format.has_prettier_config(md_file))
+      assert.same({}, markdown_format.get_prettier_extra_args(md_file))
+    end)
+
+    it("formats Markdown on manual save and save-on-focus-change (including Insert mode) and respects guards", function()
+      local project = make_tmp_dir()
+      local args_log = project .. "/prettier_args.log"
+      local bin = make_fake_prettier(
+        project,
+        table.concat({
+          "#!/usr/bin/env bash",
+          'printf "%s\\n" "$*" > ' .. vim.fn.shellescape(args_log),
+          'content="$(cat)"',
+          'if [[ "$content" == *"TRIGGER_FAIL"* ]]; then',
+          '  echo "syntax error" >&2',
+          "  exit 1",
+          "fi",
+          'printf "%s\\n" "$content" | sed "s/UNFORMATTED/FORMATTED/g"',
+        }, "\n")
+      )
+
+      local md_file = project .. "/notes.md"
+      local other_file = project .. "/other.lua"
+      vim.fn.writefile({ "# Title", "", "UNFORMATTED line" }, md_file)
+      vim.fn.writefile({ "local x = 'UNFORMATTED'" }, other_file)
+
+      assert.equal(bin, markdown_format.find_prettier(md_file))
+      assert.is_true(markdown_format.is_enabled())
+
+      -- Manual :w formats Markdown and passes default 90-char prose-wrap flags
+      vim.cmd("edit " .. vim.fn.fnameescape(md_file))
+      local md_buf = track_buf(vim.api.nvim_get_current_buf())
+      assert.equal("markdown", vim.bo[md_buf].filetype)
+      vim.cmd "silent write"
+
+      assert.same({ "# Title", "", "FORMATTED line" }, vim.fn.readfile(md_file))
+      local logged = table.concat(vim.fn.readfile(args_log), " ")
+      assert.truthy(logged:find("--prose-wrap always --print-width 90", 1, true))
+
+      -- With project .prettierrc, default prose-wrap flags are omitted
+      vim.fn.writefile({ '{"printWidth": 100}' }, project .. "/.prettierrc")
+      vim.api.nvim_buf_set_lines(md_buf, 2, 3, false, { "UNFORMATTED again" })
+      vim.cmd "silent write"
+      assert.same({ "# Title", "", "FORMATTED again" }, vim.fn.readfile(md_file))
+      local logged_with_cfg = table.concat(vim.fn.readfile(args_log), " ")
+      assert.is_nil(logged_with_cfg:find("--prose-wrap", 1, true))
+      vim.fn.delete(project .. "/.prettierrc")
+
+      -- Works automatically via save_on_focus_change (FocusLost) while staying in Insert mode
+      local mode_before, mode_after
+      vim.keymap.set("i", "<F9>", function()
+        mode_before = vim.api.nvim_get_mode().mode
+        vim.api.nvim_exec_autocmds("FocusLost", {})
+        mode_after = vim.api.nvim_get_mode().mode
+      end, { buffer = md_buf })
+      vim.api.nvim_buf_set_lines(md_buf, 0, -1, false, { "UNFORMATTED " })
+      local keys = vim.api.nvim_replace_termcodes("Atext<F9><Esc>", true, false, true)
+      vim.api.nvim_feedkeys(keys, "tx", false)
+      assert.equal("i", mode_before)
+      assert.equal("i", mode_after)
+      assert.same({ "FORMATTED text" }, vim.fn.readfile(md_file))
+
+      -- Formatter failure does not corrupt or blank the buffer
+      vim.api.nvim_buf_set_lines(md_buf, 0, -1, false, { "TRIGGER_FAIL keep me" })
+      vim.cmd "silent write"
+      assert.same({ "TRIGGER_FAIL keep me" }, vim.fn.readfile(md_file))
+
+      -- Buffer-local opt-out skips formatting
+      vim.b[md_buf].lvim_disable_markdown_format_on_save = true
+      vim.api.nvim_buf_set_lines(md_buf, 0, -1, false, { "UNFORMATTED optout" })
+      vim.cmd "silent write"
+      assert.same({ "UNFORMATTED optout" }, vim.fn.readfile(md_file))
+      vim.b[md_buf].lvim_disable_markdown_format_on_save = nil
+
+      -- Non-markdown files are untouched
+      vim.cmd("edit " .. vim.fn.fnameescape(other_file))
+      local lua_buf = track_buf(vim.api.nvim_get_current_buf())
+      assert.equal("lua", vim.bo[lua_buf].filetype)
+      vim.cmd "silent write"
+      assert.same({ "local x = 'UNFORMATTED'" }, vim.fn.readfile(other_file))
+    end)
+
+    it("supports toggling via LvimToggleMarkdownFormatOnSave and delegates to attached LSP formatter without double-formatting", function()
+      commands.load(commands.defaults)
+
+      local project = make_tmp_dir()
+      make_fake_prettier(
+        project,
+        table.concat({
+          "#!/usr/bin/env bash",
+          'cat | sed "s/RAW/CLI_FMT/g"',
+        }, "\n")
+      )
+
+      local md_file = project .. "/toggle.md"
+      vim.fn.writefile({ "RAW 1" }, md_file)
+      vim.cmd("edit " .. vim.fn.fnameescape(md_file))
+      local md_buf = track_buf(vim.api.nvim_get_current_buf())
+      assert.equal("markdown", vim.bo[md_buf].filetype)
+
+      -- Toggle off via command -> save skips formatting
+      assert.is_true(markdown_format.is_enabled())
+      vim.cmd "LvimToggleMarkdownFormatOnSave"
+      assert.is_false(markdown_format.is_enabled())
+      vim.cmd "silent write"
+      assert.same({ "RAW 1" }, vim.fn.readfile(md_file))
+
+      -- Toggle back on -> save formats
+      vim.cmd "LvimToggleMarkdownFormatOnSave"
+      assert.is_true(markdown_format.is_enabled())
+      vim.cmd "silent write"
+      assert.same({ "CLI_FMT 1" }, vim.fn.readfile(md_file))
+
+      -- When an LSP formatting client is attached, delegates to lvim.lsp.utils.format once (no double format)
+      local lsp_utils = require "lvim.lsp.utils"
+      local orig_get_clients = vim.lsp.get_clients
+      local orig_format = lsp_utils.format
+      local orig_filter = lsp_utils.format_filter
+      local format_calls = 0
+
+      vim.lsp.get_clients = function()
+        return {
+          {
+            name = "null-ls",
+            supports_method = function()
+              return true
+            end,
+          },
+        }
+      end
+      lsp_utils.format_filter = function()
+        return true
+      end
+      lsp_utils.format = function(opts)
+        format_calls = format_calls + 1
+        vim.api.nvim_buf_set_lines(opts.bufnr or 0, 0, -1, false, { "LSP_FMT" })
+      end
+
+      autocmds.enable_format_on_save()
+      local ok_lsp, lsp_err = pcall(function()
+        vim.api.nvim_buf_set_lines(md_buf, 0, -1, false, { "RAW 2" })
+        vim.cmd "silent write"
+        assert.equal(1, format_calls)
+        assert.same({ "LSP_FMT" }, vim.fn.readfile(md_file))
+      end)
+
+      autocmds.disable_format_on_save()
+      vim.lsp.get_clients = orig_get_clients
+      lsp_utils.format = orig_format
+      lsp_utils.format_filter = orig_filter
+      assert.is_true(ok_lsp, tostring(lsp_err))
     end)
   end)
 end)

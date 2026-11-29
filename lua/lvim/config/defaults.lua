@@ -13,6 +13,22 @@ return {
     ---@usage filter func to select client
     filter = require("lvim.lsp.utils").format_filter,
   },
+  markdown_format_on_save = {
+    ---@usage boolean: auto-format Markdown buffers on save (Default: true)
+    enabled = true,
+    ---@usage string[] filetypes to format on save
+    filetypes = { "markdown", "markdown.mdx" },
+    ---@usage string|string[] file patterns used for the BufWritePre autocommand
+    pattern = { "*.md", "*.markdown", "*.mdx" },
+    ---@usage number timeout in ms for formatting requests (Default: 2000)
+    timeout = 2000,
+    ---@usage number default print width when no project Prettier config is found (Default: 90)
+    print_width = 90,
+    ---@usage "always"|"never"|"preserve" default prose wrap when no project Prettier config is found (Default: "always")
+    prose_wrap = "always",
+    ---@usage boolean auto-register Prettier with none-ls when available (Default: true)
+    register_prettier = true,
+  },
   save_on_focus_change = {
     ---@usage boolean: auto-save modified file buffers on focus change (Default: true)
     enabled = true,
