@@ -126,8 +126,10 @@ function M.setup(server_name, user_config)
 
   if not registry.is_installed(pkg_name) then
     if should_auto_install(server_name) then
-      local pkg = registry.get_package(pkg_name)
-      if not (pkg.is_installing and pkg:is_installing()) then
+      local ok_pkg, pkg = pcall(registry.get_package, pkg_name)
+      if not ok_pkg or not pkg then
+        Log:debug(fmt("Mason registry does not contain package [%s]", pkg_name))
+      elseif not (pkg.is_installing and pkg:is_installing()) then
         Log:debug "Automatic server installation detected"
         vim.notify_once(string.format("Installation in progress for [%s]", server_name), vim.log.levels.INFO)
         pkg:install():once("closed", function()
