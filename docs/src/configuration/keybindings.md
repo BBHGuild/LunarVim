@@ -90,7 +90,7 @@ lvim.builtin.which_key.mappings["t"] = {
 
 ### Disabling a Which-Key Binding
 ```lua
--- Disables <leader>w (save file)
+-- Disables <leader>w (window menu)
 lvim.builtin.which_key.mappings["w"] = {}
 ```
 

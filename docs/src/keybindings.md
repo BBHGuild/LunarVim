@@ -17,7 +17,7 @@ or open the Which-Key menu by pressing `<leader>` in Normal mode (or `<M-Space>`
 | `jj` | Insert | Fast escape to Normal mode |
 | `<leader>r` / `<leader>R` | Normal | Reload LunarVim configuration (`:LvimReload`) |
 | `<leader>e` / `<C-e>` | Normal (`<C-e>` also Insert / Visual / Term) | Toggle file explorer (`NvimTree`) |
-| `<leader>w` | Normal | Save current buffer (`:w!`) |
+| `<leader>ww` | Normal | Save current buffer (`:w!`) |
 | `<leader>q` | Normal | Confirm and quit current window (`:confirm q`) |
 | `<leader>c` | Normal | Close current buffer (`:BufferKill`) |
 | `<leader>h` | Normal | Clear search highlighting (`:nohlsearch`) |
@@ -68,7 +68,7 @@ Window navigation avoids `<C-j>`, `<C-k>`, and `<C-l>` in Normal mode so it stay
 | Key | Mode | Description |
 | :--- | :--- | :--- |
 | `]w` / `[w` | Normal | Cycle to next / previous window |
-| `<leader>W` | Normal | Open Window menu in Which-Key (`h`, `j`, `k`, `l`, `w`, `p`, `s`, `v`, `c`, `o`, `=`) |
+| `<leader>w` | Normal | Open Window menu in Which-Key (`w` save, `h`, `j`, `k`, `l`, `n`, `p`, `s`, `v`, `c`, `o`, `=`) |
 | `<C-w>h` / `j` / `k` / `l` | Normal / Term | Move cursor to left / lower / upper / right window |
 | `<C-w>w` / `p` / `c` | Normal / Term | Cycle next window / jump to previous window / close window |
 | `<C-Up>` / `<C-Down>` | Normal / Term | Resize split height (-2 / +2) |

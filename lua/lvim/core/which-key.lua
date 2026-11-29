@@ -128,7 +128,6 @@ M.config = function()
     },
     mappings = {
       [";"] = { "<cmd>Alpha<CR>", "Dashboard" },
-      ["w"] = { "<cmd>w!<CR>", "Save" },
       ["q"] = { "<cmd>confirm q<CR>", "Quit" },
       ["/"] = { "<Plug>(comment_toggle_linewise_current)", "Comment toggle current line" },
       ["c"] = { "<cmd>BufferKill<CR>", "Close Buffer" },
@@ -382,13 +381,14 @@ M.config = function()
         name = "Treesitter",
         i = { ":TSConfigInfo<cr>", "Info" },
       },
-      W = {
+      w = {
         name = "Window",
+        w = { "<cmd>w!<cr>", "Save" },
         h = { "<C-w>h", "Move to left window" },
         j = { "<C-w>j", "Move to lower window" },
         k = { "<C-w>k", "Move to upper window" },
         l = { "<C-w>l", "Move to right window" },
-        w = { "<C-w>w", "Cycle to next window" },
+        n = { "<C-w>w", "Cycle to next window" },
         p = { "<C-w>p", "Previous window" },
         s = { "<cmd>split<cr>", "Split horizontal" },
         v = { "<cmd>vsplit<cr>", "Split vertical" },

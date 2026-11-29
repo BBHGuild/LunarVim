@@ -85,7 +85,7 @@ And verify that `$TERM` inside your terminal is set to `xterm-256color` or `tmux
 If using LunarVim inside Antigravity 2.0, standard `<C-j>` (Toggle Terminal), `<C-k>` (Conversation Picker), and `<C-l>` (Focus Input) are intercepted by the host IDE. 
 
 Use the conflict-free navigation alternatives:
-- **Window Navigation**: `<leader>W` menu in Which-Key, native `<C-w>h/j/k/l/w`, or `[w` / `]w`.
+- **Window Navigation**: `<leader>w` menu in Which-Key, native `<C-w>h/j/k/l/w`, or `[w` / `]w`.
 - **Buffer Navigation**: `<S-l>` / `<S-h>`, `[b` / `]b`, `<C-Tab>` buffer picker, `<M-H>` / `<M-L>` reorder, or `<leader>bn` / `<leader>bb`.
 - **Cross-Mode Shortcuts**: `<C-e>` explorer, `<C-p>` find files, `<M-f>` recent files, `<C-s>` live grep, `<C-g>` lazygit, `<M-Space>` leader menu.
 - **Insert Mode Escape**: Press `jj` to escape insert mode instantly.
