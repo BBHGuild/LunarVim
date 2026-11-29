@@ -4,6 +4,7 @@ local commands = require "lvim.core.commands"
 local compat = require "lvim.compat"
 local keymappings = require "lvim.keymappings"
 local navigation = require "lvim.core.navigation"
+local session = require "lvim.core.session"
 local split_winbar = require "lvim.core.split-winbar"
 local terminal = require "lvim.core.terminal"
 
@@ -1000,6 +1001,482 @@ describe("fork core modules", function()
       vim.api.nvim_exec_autocmds("FocusLost", {})
       assert.is_true(vim.bo[buf].modified)
       assert.same({ "v1" }, vim.fn.readfile(file))
+    end)
+  end)
+
+  describe("lvim.core.session", function()
+    local uv = vim.uv or vim.loop
+    local orig_session_cfg
+    local orig_cwd
+    local tmp_dirs
+    local spawned_jobs
+
+    local function make_tmp_dir()
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, "p")
+      tmp_dirs[#tmp_dirs + 1] = dir
+      return (uv.fs_realpath(dir) or dir):gsub("[/\\]+$", "")
+    end
+
+    local function clear_all_bufs()
+      local scratch = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.api.nvim_win_set_buf(0, scratch)
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if b ~= scratch and vim.api.nvim_buf_is_valid(b) then
+          local ok_j, jid = pcall(vim.api.nvim_buf_get_var, b, "terminal_job_id")
+          if ok_j and type(jid) == "number" and jid > 0 then
+            pcall(vim.fn.jobstop, jid)
+          end
+          pcall(vim.api.nvim_buf_delete, b, { force = true })
+        end
+      end
+      return scratch
+    end
+
+    before_each(function()
+      orig_session_cfg = vim.deepcopy(lvim.session)
+      orig_cwd = vim.fn.getcwd()
+      tmp_dirs = {}
+      spawned_jobs = {}
+
+      local sessions_dir = make_tmp_dir()
+      lvim.session = vim.deepcopy(require("lvim.config.defaults").session)
+      lvim.session.dir = sessions_dir
+      session._reset_state_for_tests()
+      session.configure()
+    end)
+
+    after_each(function()
+      for _, jid in ipairs(spawned_jobs) do
+        pcall(vim.fn.jobstop, jid)
+      end
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buftype == "terminal" then
+          local ok_j, jid = pcall(vim.api.nvim_buf_get_var, b, "terminal_job_id")
+          if ok_j and type(jid) == "number" and jid > 0 then
+            pcall(vim.fn.jobstop, jid)
+          end
+          pcall(vim.api.nvim_buf_delete, b, { force = true })
+        end
+      end
+      pcall(vim.cmd, "silent cd " .. vim.fn.fnameescape(orig_cwd))
+      lvim.session = orig_session_cfg
+      session._reset_state_for_tests()
+      session.configure()
+      for _, dir in ipairs(tmp_dirs) do
+        vim.fn.delete(dir, "rf")
+      end
+    end)
+
+    it("saves and restores buffer list order, active buffer, cursor positions, and skips deleted files", function()
+      local workspace = make_tmp_dir()
+      local file_a = workspace .. "/a.lua"
+      local file_b = workspace .. "/b.lua"
+      local file_c = workspace .. "/c.lua"
+      vim.fn.writefile({ "alpha 1", "alpha 2", "alpha 3" }, file_a)
+      vim.fn.writefile({ "beta 1", "beta 2", "beta 3", "beta 4" }, file_b)
+      vim.fn.writefile({ "gamma 1" }, file_c)
+
+      clear_all_bufs()
+      vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+      local buf_a = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_win_set_cursor(0, { 2, 3 })
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file_b))
+      local buf_b = track_buf(vim.api.nvim_get_current_buf())
+      vim.api.nvim_win_set_cursor(0, { 3, 2 })
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file_c))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      -- Make file_b the active buffer before saving
+      vim.cmd("silent buffer " .. buf_b)
+      vim.api.nvim_win_set_cursor(0, { 3, 2 })
+
+      assert.is_true(session.save(workspace, { silent = true }))
+      assert.is_true(session.has_restorable_session(workspace))
+
+      -- Remove file_c on disk and reset Neovim to a clean startup state
+      vim.fn.delete(file_c)
+      local empty_buf = clear_all_bufs()
+
+      assert.is_true(session.restore(workspace, { silent = true }))
+
+      -- Disposable empty startup buffer should have been removed
+      assert.is_false(vim.api.nvim_buf_is_valid(empty_buf))
+
+      -- Listed file buffers should be restored in original order without deleted file_c
+      local restored_paths = {}
+      local restored_by_path = {}
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted and vim.bo[b].buftype == "" then
+          local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":p")
+          restored_paths[#restored_paths + 1] = name
+          restored_by_path[name] = b
+          track_buf(b)
+        end
+      end
+      assert.same({ file_a, file_b }, restored_paths)
+
+      -- Active buffer is file_b with saved cursor position restored
+      assert.equal(file_b, vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":p"))
+      assert.same({ 3, 2 }, vim.api.nvim_win_get_cursor(0))
+
+      -- Switching to lazily restored background buffer file_a restores its cursor too
+      assert.is_not_nil(restored_by_path[file_a])
+      vim.cmd("silent buffer " .. restored_by_path[file_a])
+      assert.same({ 2, 3 }, vim.api.nvim_win_get_cursor(0))
+    end)
+
+    it("saves and reopens listed terminals with live CWD, custom name, and interleaved tab order", function()
+      local workspace = make_tmp_dir()
+      local sub_dir = workspace .. "/sub"
+      vim.fn.mkdir(sub_dir, "p")
+      local file_a = workspace .. "/a.lua"
+      local file_b = workspace .. "/b.lua"
+      vim.fn.writefile({ "a" }, file_a)
+      vim.fn.writefile({ "b" }, file_b)
+
+      clear_all_bufs()
+      vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      local job_id = vim.api.nvim_buf_call(term_buf, function()
+        return vim.fn.jobstart({ vim.o.shell }, { term = true, cwd = sub_dir })
+      end)
+      spawned_jobs[#spawned_jobs + 1] = job_id
+      vim.bo[term_buf].buflisted = true
+      vim.b[term_buf].term_custom_name = "runner"
+      vim.wait(150)
+
+      vim.cmd("edit " .. vim.fn.fnameescape(file_b))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      local snap = session.capture(workspace)
+      assert.equal(2, #snap.buffers)
+      assert.equal(1, #snap.terminals)
+      assert.equal("listed", snap.terminals[1].kind)
+      assert.equal(sub_dir, snap.terminals[1].dir)
+      assert.equal("runner", snap.terminals[1].custom_name)
+      assert.is_true(snap.buffers[1].order < snap.terminals[1].order)
+      assert.is_true(snap.terminals[1].order < snap.buffers[2].order)
+
+      assert.is_true(session.save(workspace, { silent = true }))
+
+      clear_all_bufs()
+      assert.is_true(session.restore(workspace, { silent = true }))
+
+      local items = {}
+      local restored_term_buf = nil
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+          track_buf(b)
+          if vim.bo[b].buftype == "terminal" then
+            items[#items + 1] = "term:" .. tostring(vim.b[b].term_custom_name)
+            restored_term_buf = b
+          else
+            items[#items + 1] = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t")
+          end
+        end
+      end
+
+      assert.same({ "a.lua", "term:runner", "b.lua" }, items)
+      assert.is_not_nil(restored_term_buf)
+      vim.wait(150)
+      assert.equal(sub_dir, terminal.get_terminal_cwd(restored_term_buf))
+    end)
+
+    it("saves and restores toggleterm terminals (excluding hidden/lazygit) and NvimTree explorer state", function()
+      local workspace = make_tmp_dir()
+      local sub_dir = workspace .. "/pkg"
+      vim.fn.mkdir(sub_dir, "p")
+      local file_a = workspace .. "/main.lua"
+      vim.fn.writefile({ "return true" }, file_a)
+
+      clear_all_bufs()
+      vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      local tt_open_buf = make_fake_term_buf("term://" .. sub_dir .. "//1001:/bin/sh;#toggleterm#101", false)
+      vim.bo[tt_open_buf].filetype = "toggleterm"
+      vim.b[tt_open_buf].term_custom_name = "server"
+
+      local tt_bg_buf = make_fake_term_buf("term://" .. workspace .. "//1002:/bin/sh;#toggleterm#1", false)
+      vim.bo[tt_bg_buf].filetype = "toggleterm"
+
+      local tt_lazygit_buf = make_fake_term_buf("term://" .. workspace .. "//1003:lazygit;#toggleterm#99", false)
+      vim.bo[tt_lazygit_buf].filetype = "toggleterm"
+
+      local orig_tt_mod = package.loaded["toggleterm.terminal"]
+      local orig_nt_api = package.loaded["nvim-tree.api"]
+      local orig_nt_view = package.loaded["nvim-tree.view"]
+      local orig_nt_core = package.loaded["nvim-tree.core"]
+      local orig_nt_lib = package.loaded["nvim-tree.lib"]
+
+      local actions = {}
+      local created_terms = {}
+
+      local fake_tt_mod = {
+        get_all = function(include_hidden)
+          local list = {
+            {
+              id = 101,
+              bufnr = tt_open_buf,
+              direction = "horizontal",
+              dir = sub_dir,
+              hidden = false,
+              is_open = function()
+                return true
+              end,
+            },
+            {
+              id = 1,
+              bufnr = tt_bg_buf,
+              direction = "float",
+              dir = workspace,
+              hidden = false,
+              is_open = function()
+                return false
+              end,
+            },
+          }
+          if include_hidden then
+            list[#list + 1] = {
+              id = 99,
+              bufnr = tt_lazygit_buf,
+              direction = "float",
+              dir = workspace,
+              hidden = true,
+              is_open = function()
+                return true
+              end,
+            }
+          end
+          return list
+        end,
+        get = function(id)
+          return created_terms[id]
+        end,
+        Terminal = {
+          new = function(_, spec)
+            local instance = {
+              id = spec.count,
+              direction = spec.direction,
+              dir = spec.dir,
+              bufnr = nil,
+              _open = false,
+              is_open = function(self)
+                return self._open
+              end,
+              open = function(self, size, dir_mode)
+                self._open = true
+                self.bufnr = track_buf(vim.api.nvim_create_buf(false, true))
+                actions[#actions + 1] = {
+                  op = "tt_open",
+                  count = self.id,
+                  direction = dir_mode or self.direction,
+                  dir = self.dir,
+                  size = size,
+                }
+              end,
+              spawn = function(self)
+                self.bufnr = track_buf(vim.api.nvim_create_buf(false, true))
+                actions[#actions + 1] = {
+                  op = "tt_spawn",
+                  count = self.id,
+                  direction = self.direction,
+                  dir = self.dir,
+                }
+              end,
+            }
+            created_terms[spec.count] = instance
+            return instance
+          end,
+        },
+      }
+
+      local fake_nt_view = {
+        is_visible = function()
+          return true
+        end,
+      }
+      local fake_nt_core = {
+        get_cwd = function()
+          return sub_dir
+        end,
+      }
+      local fake_nt_lib = { respect_buf_cwd = true }
+      local fake_nt_api = {
+        tree = {
+          open = function(opts)
+            actions[#actions + 1] = { op = "nt_open", path = opts and opts.path or nil }
+          end,
+          change_root = function(path)
+            actions[#actions + 1] = { op = "nt_change_root", path = path }
+          end,
+        },
+      }
+
+      package.loaded["toggleterm.terminal"] = fake_tt_mod
+      package.loaded["nvim-tree.api"] = fake_nt_api
+      package.loaded["nvim-tree.view"] = fake_nt_view
+      package.loaded["nvim-tree.core"] = fake_nt_core
+      package.loaded["nvim-tree.lib"] = fake_nt_lib
+
+      local ok_test, test_err = pcall(function()
+        local snap = session.capture(workspace)
+        assert.is_true(snap.explorer.open)
+        assert.equal(sub_dir, snap.explorer.root)
+        assert.equal(2, #snap.terminals)
+        assert.equal(1, snap.terminals[1].count)
+        assert.is_false(snap.terminals[1].was_open)
+        assert.equal(101, snap.terminals[2].count)
+        assert.is_true(snap.terminals[2].was_open)
+        assert.equal("server", snap.terminals[2].custom_name)
+
+        assert.is_true(session.save(workspace, { silent = true }))
+        clear_all_bufs()
+
+        assert.is_true(session.restore(workspace, { silent = true }))
+
+        -- Explorer opened at saved root and respect_buf_cwd restored
+        assert.is_true(fake_nt_lib.respect_buf_cwd)
+        assert.same({ op = "nt_open", path = sub_dir }, actions[1])
+
+        -- Hidden toggleterm spawned in background; open toggleterm opened visibly with custom name
+        assert.same({ op = "tt_spawn", count = 1, direction = "float", dir = workspace }, actions[2])
+        assert.equal("tt_open", actions[3].op)
+        assert.equal(101, actions[3].count)
+        assert.equal("horizontal", actions[3].direction)
+        assert.equal(sub_dir, actions[3].dir)
+        assert.equal("server", vim.b[created_terms[101].bufnr].term_custom_name)
+
+        -- Main file buffer retains focus
+        assert.equal(file_a, vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":p"))
+      end)
+
+      package.loaded["toggleterm.terminal"] = orig_tt_mod
+      package.loaded["nvim-tree.api"] = orig_nt_api
+      package.loaded["nvim-tree.view"] = orig_nt_view
+      package.loaded["nvim-tree.core"] = orig_nt_core
+      package.loaded["nvim-tree.lib"] = orig_nt_lib
+
+      assert.is_true(ok_test, tostring(test_err))
+    end)
+
+    it("handles empty cleanup, malformed JSON, delete, commands, and toggle cleanly", function()
+      commands.load(commands.defaults)
+
+      local workspace = make_tmp_dir()
+      local file = workspace .. "/app.lua"
+      vim.fn.writefile({ "x = 1" }, file)
+
+      clear_all_bufs()
+      vim.cmd("edit " .. vim.fn.fnameescape(file))
+      track_buf(vim.api.nvim_get_current_buf())
+
+      -- Save via user command
+      vim.cmd("LvimSessionSave " .. vim.fn.fnameescape(workspace))
+      local session_path = session.get_session_path(workspace)
+      assert.equal(1, vim.fn.filereadable(session_path))
+
+      -- Removing all open buffers and saving with remove_if_empty deletes stale session
+      clear_all_bufs()
+      assert.is_false(session.save(workspace, { silent = true, remove_if_empty = true }))
+      assert.equal(0, vim.fn.filereadable(session_path))
+
+      -- Malformed JSON on disk is ignored cleanly without error
+      vim.fn.writefile({ "{not valid json" }, session_path)
+      assert.is_false(session.has_restorable_session(workspace))
+      assert.is_false(session.restore(workspace, { silent = true }))
+
+      -- Delete via user command removes session file
+      vim.cmd("LvimSessionDelete " .. vim.fn.fnameescape(workspace))
+      assert.equal(0, vim.fn.filereadable(session_path))
+
+      -- Toggle command disables and re-enables session augroup cleanly
+      assert.is_true(session.is_enabled())
+      vim.cmd "LvimToggleSession"
+      assert.is_false(session.is_enabled())
+      vim.cmd "LvimToggleSession"
+      assert.is_true(session.is_enabled())
+    end)
+
+    it("falls back to workspace root if saved terminal dir is gone and gates auto-restore properly", function()
+      local workspace = make_tmp_dir()
+      local vanished_dir = workspace .. "/gone"
+      vim.fn.mkdir(vanished_dir, "p")
+
+      clear_all_bufs()
+      local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+      local job_id = vim.api.nvim_buf_call(term_buf, function()
+        return vim.fn.jobstart({ vim.o.shell }, { term = true, cwd = vanished_dir })
+      end)
+      spawned_jobs[#spawned_jobs + 1] = job_id
+      vim.bo[term_buf].buflisted = true
+      vim.b[term_buf].term_custom_name = "ephemeral"
+      vim.wait(150)
+
+      assert.is_true(session.save(workspace, { silent = true }))
+      clear_all_bufs()
+      vim.fn.delete(vanished_dir, "rf")
+
+      assert.is_true(session.restore(workspace, { silent = true }))
+      local restored_term = nil
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buftype == "terminal" then
+          track_buf(b)
+          restored_term = b
+        end
+      end
+      assert.is_not_nil(restored_term)
+      vim.wait(150)
+      assert.equal(workspace, terminal.get_terminal_cwd(restored_term))
+      assert.equal("ephemeral", vim.b[restored_term].term_custom_name)
+
+      -- Headless has no UI so will_auto_restore() is false unless auto_restore_pending is active
+      session._reset_state_for_tests { session_root = workspace, workspace_mode = true }
+      assert.is_false(session.will_auto_restore())
+
+      -- Verify UI-attached gating via stubbed nvim_list_uis
+      local orig_list_uis = vim.api.nvim_list_uis
+      vim.api.nvim_list_uis = function()
+        return { { width = 120, height = 40 } }
+      end
+      local ok_gate, gate_err = pcall(function()
+        session._reset_state_for_tests { session_root = workspace, workspace_mode = true }
+        assert.is_true(session.will_auto_restore())
+
+        -- Excluded workspace skips auto-restore
+        lvim.session.exclude_dirs = { workspace }
+        assert.is_false(session.will_auto_restore())
+        lvim.session.exclude_dirs = {}
+
+        -- Non-workspace mode (e.g. opened with explicit file args) skips auto-restore
+        session._reset_state_for_tests { session_root = workspace, workspace_mode = false }
+        assert.is_false(session.will_auto_restore())
+
+        -- Stdin mode skips auto-restore
+        session._reset_state_for_tests { session_root = workspace, workspace_mode = true, started_from_stdin = true }
+        assert.is_false(session.will_auto_restore())
+
+        -- Pending flag keeps will_auto_restore() true so alpha.setup() suppresses autostart
+        session._reset_state_for_tests {
+          session_root = workspace,
+          workspace_mode = true,
+          auto_restore_pending = true,
+          auto_restore_done = true,
+        }
+        assert.is_true(session.will_auto_restore())
+
+        -- auto_restore = false skips auto-restore
+        session._reset_state_for_tests { session_root = workspace, workspace_mode = true }
+        lvim.session.auto_restore = false
+        assert.is_false(session.will_auto_restore())
+      end)
+      vim.api.nvim_list_uis = orig_list_uis
+      assert.is_true(ok_gate, tostring(gate_err))
     end)
   end)
 end)

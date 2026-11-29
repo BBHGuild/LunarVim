@@ -36,6 +36,22 @@ return {
       "help",
     },
   },
+  session = {
+    ---@usage boolean: automatically save and restore workspace sessions (Default: true)
+    enabled = true,
+    ---@usage boolean: auto-restore saved session on startup when launched with no file args (Default: true)
+    auto_restore = true,
+    ---@usage boolean: auto-save workspace session on exit (Default: true)
+    auto_save = true,
+    ---@usage boolean: save and reopen terminal buffers (Default: true)
+    restore_terminals = true,
+    ---@usage boolean: reopen file explorer (NvimTree) if it was open (Default: true)
+    restore_explorer = true,
+    ---@usage string|nil: directory where session files are stored (Default: <cache_dir>/sessions)
+    dir = nil,
+    ---@usage string[]: directories where automatic session save/restore is skipped
+    exclude_dirs = { "~", "/", "/tmp" },
+  },
   keys = {},
 
   use_icons = true,

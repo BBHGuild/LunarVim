@@ -79,6 +79,10 @@ function M.setup()
     config = resolve_config(mode)
   end
 
+  if require("lvim.core.session").will_auto_restore() then
+    config.opts = vim.tbl_extend("force", config.opts or {}, { autostart = false })
+  end
+
   alpha.setup(config)
 end
 

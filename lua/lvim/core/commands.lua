@@ -47,6 +47,36 @@ M.defaults = {
     end,
   },
   {
+    name = "LvimSessionSave",
+    fn = function(opts)
+      local dir = opts and opts.args ~= "" and opts.args or nil
+      require("lvim.core.session").save(dir)
+    end,
+    opts = { nargs = "?", complete = "dir" },
+  },
+  {
+    name = "LvimSessionRestore",
+    fn = function(opts)
+      local dir = opts and opts.args ~= "" and opts.args or nil
+      require("lvim.core.session").restore(dir)
+    end,
+    opts = { nargs = "?", complete = "dir" },
+  },
+  {
+    name = "LvimSessionDelete",
+    fn = function(opts)
+      local dir = opts and opts.args ~= "" and opts.args or nil
+      require("lvim.core.session").delete(dir)
+    end,
+    opts = { nargs = "?", complete = "dir" },
+  },
+  {
+    name = "LvimToggleSession",
+    fn = function()
+      require("lvim.core.session").toggle()
+    end,
+  },
+  {
     name = "LvimInfo",
     fn = function()
       require("lvim.core.info").toggle_popup(vim.bo.filetype)

@@ -83,6 +83,7 @@ function M:load(config_path)
   end
 
   autocmds.configure_save_on_focus_change()
+  require("lvim.core.session").configure()
 end
 
 --- Override the configuration with a user provided one

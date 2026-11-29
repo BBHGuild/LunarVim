@@ -167,6 +167,7 @@ function M.load_defaults()
 
   M.define_autocmds(definitions)
   M.configure_save_on_focus_change()
+  require("lvim.core.session").configure()
   require("lvim.core.split-winbar").setup()
 end
 
