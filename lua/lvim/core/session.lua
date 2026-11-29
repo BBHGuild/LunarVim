@@ -1098,6 +1098,33 @@ function M.toggle()
   return false
 end
 
+---Capture internal runtime state so hot-reloading session.lua preserves startup anchors.
+---@return table
+function M._get_state()
+  return {
+    session_root = state.session_root,
+    started_from_stdin = state.started_from_stdin,
+    workspace_mode = state.workspace_mode,
+    auto_restore_pending = state.auto_restore_pending,
+    auto_restore_done = state.auto_restore_done,
+    suppress_auto_save = state.suppress_auto_save,
+  }
+end
+
+---Restore internal runtime state captured before hot-reloading session.lua.
+---@param saved table?
+function M._restore_state(saved)
+  if type(saved) ~= "table" then
+    return
+  end
+  state.session_root = saved.session_root
+  state.started_from_stdin = saved.started_from_stdin == true
+  state.workspace_mode = saved.workspace_mode
+  state.auto_restore_pending = saved.auto_restore_pending == true
+  state.auto_restore_done = saved.auto_restore_done == true
+  state.suppress_auto_save = saved.suppress_auto_save == true
+end
+
 ---Reset internal startup detection state (intended for unit tests).
 function M._reset_state_for_tests(overrides)
   state.session_root = overrides and overrides.session_root or nil

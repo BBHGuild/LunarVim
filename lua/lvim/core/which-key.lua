@@ -400,6 +400,40 @@ M.config = function()
   }
 end
 
+local function collect_leaf_lhs(tbl, prefix, out)
+  if type(tbl) ~= "table" then
+    return
+  end
+  for k, v in pairs(tbl) do
+    if type(k) == "string" and k ~= "name" and type(v) == "table" then
+      local lhs = prefix .. k
+      if v[1] ~= nil and v.name == nil then
+        out[#out + 1] = lhs
+      else
+        collect_leaf_lhs(v, lhs, out)
+      end
+    end
+  end
+end
+
+---Clear previously registered which-key leaf mappings before re-registering on reload.
+---@param prev_mappings table?
+---@param prev_opts table?
+M.clear_mappings = function(prev_mappings, prev_opts)
+  if type(prev_mappings) ~= "table" then
+    return
+  end
+  local mode = (type(prev_opts) == "table" and prev_opts.mode) or "n"
+  local prefix = (type(prev_opts) == "table" and prev_opts.prefix) or "<leader>"
+  local buffer = type(prev_opts) == "table" and prev_opts.buffer or nil
+  local del_opts = buffer and { buffer = buffer } or nil
+  local leaves = {}
+  collect_leaf_lhs(prev_mappings, prefix, leaves)
+  for _, lhs in ipairs(leaves) do
+    pcall(vim.keymap.del, mode, lhs, del_opts)
+  end
+end
+
 M.setup = function()
   local which_key = require "which-key"
 

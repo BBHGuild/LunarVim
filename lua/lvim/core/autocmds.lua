@@ -484,7 +484,7 @@ function M.enable_reload_config_on_save()
   -- autocmds require forward slashes (even on windows)
   local pattern = get_config_dir():gsub("\\", "/") .. "/*.lua"
 
-  vim.api.nvim_create_augroup("lvim_reload_config_on_save", {})
+  vim.api.nvim_create_augroup("lvim_reload_config_on_save", { clear = true })
   vim.api.nvim_create_autocmd("BufWritePost", {
     group = "lvim_reload_config_on_save",
     pattern = pattern,
@@ -493,6 +493,10 @@ function M.enable_reload_config_on_save()
       require("lvim.config"):reload()
     end,
   })
+end
+
+function M.disable_reload_config_on_save()
+  pcall(vim.api.nvim_clear_autocmds, { group = "lvim_reload_config_on_save" })
 end
 
 function M.enable_transparent_mode()
@@ -520,6 +524,10 @@ function M.enable_transparent_mode()
     end,
   })
   vim.opt.fillchars:append { eob = " " }
+end
+
+function M.disable_transparent_mode()
+  pcall(vim.api.nvim_clear_autocmds, { group = "lvim_transparent_mode" })
 end
 
 --- Clean autocommand in a group if it exists
