@@ -211,9 +211,10 @@ function M.buf_kill(kill_command, bufnr, force)
   local display_name = bufname ~= "" and bufname or "[No Name]"
 
   if not force then
-    local choice
-    if bo[bufnr].modified then
-      choice = fn.confirm(fmt([[Save changes to "%s"?]], display_name), "&Yes\n&No\n&Cancel")
+    if bo[bufnr].buftype == "terminal" then
+      force = true
+    elseif bo[bufnr].modified then
+      local choice = fn.confirm(fmt([[Save changes to "%s"?]], display_name), "&Yes\n&No\n&Cancel")
       if choice == 1 then
         if bufname == "" then
           vim.notify("Buffer has no file name; save aborted", vim.log.levels.WARN)
@@ -227,13 +228,6 @@ function M.buf_kill(kill_command, bufnr, force)
           return
         end
       elseif choice == 2 then
-        force = true
-      else
-        return
-      end
-    elseif bo[bufnr].buftype == "terminal" then
-      choice = fn.confirm(fmt([[Close "%s"?]], display_name), "&Yes\n&No\n&Cancel")
-      if choice == 1 then
         force = true
       else
         return

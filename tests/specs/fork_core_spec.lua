@@ -676,7 +676,7 @@ describe("fork core modules", function()
   end)
 
   describe("lvim.core.bufferline", function()
-    it("guards invalid bufnr and checks target bufnr buftype in buf_kill", function()
+    it("guards invalid bufnr and force-closes terminal buffers without prompting in buf_kill", function()
       assert.has_no.errors(function()
         bufferline.buf_kill("bd", 999999, true)
       end)
@@ -695,24 +695,12 @@ describe("fork core modules", function()
       local orig_confirm = vim.fn.confirm
       local prompts = {}
       local ok, err = pcall(function()
-        -- Choice 3 (Cancel) must leave term_buf alive
         vim.fn.confirm = function(msg)
           prompts[#prompts + 1] = msg
           return 3
         end
         bufferline.buf_kill("bd", term_buf, false)
-        assert.equal(1, #prompts)
-        assert.is_truthy(prompts[1]:find "^Close ")
-        assert.is_true(vim.api.nvim_buf_is_valid(term_buf))
-        assert.is_true(vim.bo[term_buf].buflisted)
-
-        -- Choice 1 (Yes) must force-delete term_buf without affecting main_buf
-        vim.fn.confirm = function(msg)
-          prompts[#prompts + 1] = msg
-          return 1
-        end
-        bufferline.buf_kill("bd", term_buf, false)
-        assert.equal(2, #prompts)
+        assert.equal(0, #prompts)
         assert.is_true(not vim.api.nvim_buf_is_valid(term_buf) or not vim.bo[term_buf].buflisted)
         assert.equal(main_buf, vim.api.nvim_get_current_buf())
       end)
