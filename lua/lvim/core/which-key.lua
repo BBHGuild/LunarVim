@@ -157,6 +157,7 @@ M.config = function()
         },
         b = { "<cmd>BufferLineCyclePrev<cr>", "Previous" },
         n = { "<cmd>BufferLineCycleNext<cr>", "Next" },
+        c = { "<cmd>BufferKill<cr>", "Close Buffer" },
         r = { "<cmd>TerminalRename<cr>", "Rename Terminal" },
         W = { "<cmd>noautocmd w<cr>", "Save without formatting (noautocmd)" },
         e = {

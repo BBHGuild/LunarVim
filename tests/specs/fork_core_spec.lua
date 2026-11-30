@@ -717,6 +717,15 @@ describe("fork core modules", function()
       assert.same({ "<cmd>only<cr>", "Close other windows" }, mappings.w.o)
       assert.same({ "<C-w>=", "Balance windows" }, mappings.w["="])
     end)
+
+    it("maps <leader>bc to close the current buffer via BufferKill", function()
+      require("lvim.core.which-key").config()
+      local mappings = lvim.builtin.which_key.mappings
+
+      assert.same({ "<cmd>BufferKill<CR>", "Close Buffer" }, mappings.c)
+      assert.is_table(mappings.b)
+      assert.same({ "<cmd>BufferKill<cr>", "Close Buffer" }, mappings.b.c)
+    end)
   end)
 
   describe("lvim.lsp.providers", function()
