@@ -20,7 +20,6 @@ M.config = function()
       ["<CR>"] = actions.edit,
       ["<C-s>"] = actions.split,
       ["v"] = actions.vsplit,
-      ["<C-t>"] = actions.tabedit,
 
       ["h"] = actions.up,
       ["q"] = actions.quit,

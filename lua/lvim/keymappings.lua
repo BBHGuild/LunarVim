@@ -130,6 +130,7 @@ local cross_mode_shortcuts = {
   ["<M-f>"] = nav "recent_files",
   ["<C-s>"] = nav "live_grep",
   ["<C-g>"] = nav "toggle_lazygit",
+  ["<C-t>"] = nav "open_terminal_buffer",
 }
 
 -- Register cross-mode IDE shortcuts on visual_block_mode ("x", visual-only) rather than

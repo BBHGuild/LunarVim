@@ -332,6 +332,141 @@ describe("fork core modules", function()
       assert.is_true(ok, tostring(err))
     end)
 
+    it("opens listed terminal buffer rooted at submodule from lir, files, and NvimTree", function()
+      local tmp = vim.fn.tempname()
+      local sub = tmp .. "/sub-mod"
+      local sub_src = sub .. "/src"
+      vim.fn.mkdir(tmp .. "/.git", "p")
+      vim.fn.mkdir(sub_src, "p")
+      vim.fn.writefile({ "gitdir: ../.git/modules/sub-mod" }, sub .. "/.git")
+      local sub_file = sub_src .. "/Token.sol"
+      vim.fn.writefile({ "// sub" }, sub_file)
+
+      local orig_patterns = lvim.builtin.project.patterns
+      local orig_shell = lvim.builtin.terminal and lvim.builtin.terminal.shell
+      local orig_lir = package.loaded["lir"]
+      local orig_nt_api = package.loaded["nvim-tree.api"]
+      lvim.builtin.project.patterns = { ".git", "foundry.toml" }
+      lvim.builtin.terminal.shell = "sh"
+
+      local spawned_jobs = {}
+      local function stop_buf_job(buf)
+        if buf and vim.api.nvim_buf_is_valid(buf) then
+          local ok_j, jid = pcall(vim.api.nvim_buf_get_var, buf, "terminal_job_id")
+          if ok_j and type(jid) == "number" and jid > 0 then
+            spawned_jobs[#spawned_jobs + 1] = jid
+          end
+        end
+      end
+
+      local function set_lir_filetype(buf)
+        vim.api.nvim_buf_call(buf, function()
+          vim.cmd "noautocmd setlocal filetype=lir buftype=nofile"
+        end)
+      end
+
+      local ok, err = pcall(function()
+        -- 1. lir buffer at submodule root (via lir.get_context(bufnr))
+        local lir_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        set_lir_filetype(lir_buf)
+        vim.api.nvim_win_set_buf(0, lir_buf)
+
+        local lir_dir = sub .. "/"
+        package.loaded["lir"] = {
+          init = function() end,
+          get_context = function(b)
+            if not b or b == 0 or b == lir_buf then
+              return { dir = lir_dir }
+            end
+            return nil
+          end,
+        }
+
+        assert.equal(sub, terminal.resolve_context_dir(lir_buf))
+        assert.equal(sub, terminal.resolve_project_root(lir_buf))
+
+        local term1 = terminal.open_terminal_buffer()
+        assert.is_number(term1)
+        track_buf(term1)
+        stop_buf_job(term1)
+        assert.is_true(vim.bo[term1].buflisted)
+        assert.equal("terminal", vim.bo[term1].buftype)
+        assert.equal(sub, terminal.get_terminal_cwd(term1))
+
+        -- 2. lir buffer inside a subdirectory of the submodule still resolves to submodule root
+        local lir_sub_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        set_lir_filetype(lir_sub_buf)
+        vim.api.nvim_win_set_buf(0, lir_sub_buf)
+        lir_dir = sub_src .. "/"
+        package.loaded["lir"] = {
+          init = function() end,
+          get_context = function(b)
+            if not b or b == 0 or b == lir_sub_buf then
+              return { dir = lir_dir }
+            end
+            return nil
+          end,
+        }
+
+        local term2 = terminal.open_terminal_buffer()
+        assert.is_number(term2)
+        track_buf(term2)
+        stop_buf_job(term2)
+        assert.equal(sub, terminal.get_terminal_cwd(term2))
+
+        -- 3. Regular file inside submodule opens terminal at submodule root
+        local fbuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(fbuf, sub_file)
+        vim.api.nvim_win_set_buf(0, fbuf)
+
+        local term_file = terminal.open_terminal_buffer()
+        assert.is_number(term_file)
+        track_buf(term_file)
+        stop_buf_job(term_file)
+        assert.equal(sub, terminal.get_terminal_cwd(term_file))
+
+        -- 4. NvimTree window hovering over a file inside submodule opens terminal in main window with submodule CWD
+        local main_win = vim.api.nvim_get_current_win()
+        local main_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_win_set_buf(main_win, main_buf)
+
+        vim.cmd "vsplit"
+        local tree_win = vim.api.nvim_get_current_win()
+        local tree_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.bo[tree_buf].filetype = "NvimTree"
+        vim.api.nvim_win_set_buf(tree_win, tree_buf)
+
+        package.loaded["nvim-tree.api"] = {
+          tree = {
+            get_node_under_cursor = function()
+              return { absolute_path = sub_file }
+            end,
+          },
+        }
+
+        local term3 = terminal.open_terminal_buffer()
+        assert.is_number(term3)
+        track_buf(term3)
+        stop_buf_job(term3)
+        assert.equal(main_win, vim.api.nvim_get_current_win())
+        assert.equal(term3, vim.api.nvim_win_get_buf(main_win))
+        assert.equal(tree_buf, vim.api.nvim_win_get_buf(tree_win))
+        assert.equal(sub, terminal.get_terminal_cwd(term3))
+
+        pcall(vim.api.nvim_win_close, tree_win, true)
+      end)
+
+      for _, jid in ipairs(spawned_jobs) do
+        pcall(vim.fn.jobstop, jid)
+      end
+      package.loaded["lir"] = orig_lir
+      package.loaded["nvim-tree.api"] = orig_nt_api
+      lvim.builtin.project.patterns = orig_patterns
+      lvim.builtin.terminal.shell = orig_shell
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+
     it("guards open_buffer_picker when no listed buffers exist", function()
       local orig_notify = vim.notify
       local orig_list_bufs = vim.api.nvim_list_bufs
@@ -685,9 +820,15 @@ describe("fork core modules", function()
         assert.is_function(defaults[mode_name]["<M-H>"])
         assert.is_function(defaults[mode_name]["<M-L>"])
         assert.is_function(defaults[mode_name]["<C-p>"])
+        assert.is_function(defaults[mode_name]["<C-t>"])
       end
       assert.is_nil(defaults.visual_mode["<M-H>"])
       assert.is_nil(defaults.visual_mode["<C-p>"])
+      assert.is_nil(defaults.visual_mode["<C-t>"])
+
+      -- lir does not shadow global <C-t>
+      require("lvim.core.lir").config()
+      assert.is_nil(lvim.builtin.lir.mappings["<C-t>"])
 
       -- Terminal escape mappings do not shadow bare <C-\> or <C-n>
       assert.is_nil(defaults.term_mode["<C-\\>"])

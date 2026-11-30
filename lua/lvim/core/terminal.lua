@@ -5,6 +5,9 @@ local uv = vim.uv or vim.loop
 local LABEL_CACHE_TTL_NS = 500 * 1e6
 
 local function strip_trailing_sep(path)
+  if path == "/" or path:match "^%a:[/\\]$" then
+    return path
+  end
   return (path:gsub("[/\\]+$", ""))
 end
 
@@ -331,32 +334,41 @@ M.resolve_context_dir = function(bufnr)
         local dir = vim.fn.isdirectory(node.absolute_path) == 1 and node.absolute_path
           or vim.fn.fnamemodify(node.absolute_path, ":h")
         if dir and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
-          return dir
+          return strip_trailing_sep(dir)
         end
       end
     end
     local ok_core, core = pcall(require, "nvim-tree.core")
     local root = ok_core and core.get_cwd and core.get_cwd() or nil
     if root and root ~= "" and vim.fn.isdirectory(root) == 1 then
-      return root
+      return strip_trailing_sep(root)
     end
   elseif ft == "lir" then
     local ok_lir, lir = pcall(require, "lir")
-    local ctx = ok_lir and lir.get_context and lir.get_context() or nil
+    local ctx = ok_lir and lir.get_context and lir.get_context(bufnr) or nil
     if ctx and ctx.dir and ctx.dir ~= "" and vim.fn.isdirectory(ctx.dir) == 1 then
       return strip_trailing_sep(ctx.dir)
+    end
+    local bufname = vim.api.nvim_buf_get_name(bufnr)
+    if bufname ~= "" and not bufname:match "^%a+://" and vim.fn.isdirectory(bufname) == 1 then
+      return strip_trailing_sep(bufname)
     end
   elseif is_terminal_buf(bufnr) then
     local term_cwd = M.get_terminal_cwd(bufnr)
     if term_cwd then
       return term_cwd
     end
-  elseif vim.bo[bufnr].buftype == "" then
+  else
     local bufname = vim.api.nvim_buf_get_name(bufnr)
     if bufname ~= "" and not bufname:match "^%a+://" then
-      local dir = vim.fn.isdirectory(bufname) == 1 and bufname or vim.fn.fnamemodify(bufname, ":p:h")
-      if dir and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
-        return dir
+      if vim.fn.isdirectory(bufname) == 1 then
+        return strip_trailing_sep(bufname)
+      end
+      if vim.bo[bufnr].buftype == "" then
+        local dir = vim.fn.fnamemodify(bufname, ":p:h")
+        if dir and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
+          return strip_trailing_sep(dir)
+        end
       end
     end
   end
@@ -508,6 +520,136 @@ M.lazygit_toggle = function(opts)
   do_lazygit_toggle(use_root, nil)
 end
 
+local TERMINAL_DOCK_FILETYPES = {
+  NvimTree = true,
+  trouble = true,
+  qf = true,
+  Outline = true,
+  toggleterm = true,
+}
+
+local function focus_terminal_target_window()
+  local cur_win = vim.api.nvim_get_current_win()
+  local cur_cfg = vim.api.nvim_win_get_config(cur_win)
+  local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
+  if cur_cfg.relative == "" and not TERMINAL_DOCK_FILETYPES[cur_ft] then
+    return
+  end
+
+  local fallback_win = nil
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local cfg = vim.api.nvim_win_get_config(win)
+    local buf = vim.api.nvim_win_get_buf(win)
+    local ft = vim.bo[buf].filetype
+    if cfg.relative == "" and not TERMINAL_DOCK_FILETYPES[ft] then
+      if vim.bo[buf].buftype == "" then
+        vim.api.nvim_set_current_win(win)
+        return
+      end
+      fallback_win = fallback_win or win
+    end
+  end
+
+  if fallback_win then
+    vim.api.nvim_set_current_win(fallback_win)
+    return
+  end
+
+  if cur_cfg.relative == "" and TERMINAL_DOCK_FILETYPES[cur_ft] then
+    vim.cmd "aboveleft split"
+  end
+end
+
+local function resolve_shell_cmd()
+  local shell = (lvim and lvim.builtin and lvim.builtin.terminal and lvim.builtin.terminal.shell)
+    or vim.o.shell
+    or "sh"
+  if type(shell) == "table" then
+    return #shell > 0 and shell or { "sh" }
+  end
+  if type(shell) == "string" and shell ~= "" then
+    if vim.fn.executable(shell) == 1 then
+      return { shell }
+    end
+    local parts = vim.split(shell, "%s+", { trimempty = true })
+    if #parts > 0 then
+      return parts
+    end
+  end
+  return { "sh" }
+end
+
+local function do_open_terminal_buffer(target_dir)
+  focus_terminal_target_window()
+
+  local dir = (type(target_dir) == "string" and target_dir ~= "" and vim.fn.isdirectory(target_dir) == 1)
+      and target_dir
+    or vim.fn.getcwd()
+
+  local win = vim.api.nvim_get_current_win()
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_win_set_buf(win, buf)
+
+  local cmd = resolve_shell_cmd()
+  local ok, job_id
+  if vim.fn.has "nvim-0.11" == 1 then
+    ok, job_id = pcall(vim.fn.jobstart, cmd, { term = true, cwd = dir })
+  else
+    ok, job_id = pcall(vim.fn.termopen, cmd, { cwd = dir })
+  end
+
+  if not ok or type(job_id) ~= "number" or job_id <= 0 then
+    vim.notify("Failed to open terminal in " .. dir, vim.log.levels.ERROR)
+    return nil
+  end
+
+  vim.bo[buf].buflisted = true
+  M.invalidate_terminal_cache()
+
+  local function enter_insert()
+    if
+      vim.api.nvim_buf_is_valid(buf)
+      and vim.api.nvim_win_is_valid(win)
+      and vim.api.nvim_get_current_win() == win
+      and vim.api.nvim_win_get_buf(win) == buf
+      and vim.bo[buf].buftype == "terminal"
+      and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "t"
+    then
+      vim.cmd "startinsert"
+    end
+  end
+  enter_insert()
+  vim.schedule(enter_insert)
+  return buf
+end
+
+---Open a new listed terminal buffer rooted at the current project/submodule
+---@param opts? { dir?: string, use_root?: boolean }
+---@return integer? bufnr
+M.open_terminal_buffer = function(opts)
+  local source_buf = vim.api.nvim_get_current_buf()
+  local target_dir
+  if opts and type(opts.dir) == "string" and opts.dir ~= "" and vim.fn.isdirectory(opts.dir) == 1 then
+    target_dir = strip_trailing_sep(opts.dir)
+  elseif opts and opts.use_root then
+    target_dir = vim.fn.getcwd()
+  else
+    target_dir = M.resolve_project_root(source_buf)
+  end
+
+  local mode = vim.api.nvim_get_mode().mode
+  local escape_seq = UNWIND_MODES[mode:sub(1, 1)]
+  if escape_seq then
+    vim.api.nvim_feedkeys(escape_seq, "n", false)
+    vim.schedule(function()
+      do_open_terminal_buffer(target_dir)
+    end)
+    return nil
+  end
+
+  return do_open_terminal_buffer(target_dir)
+end
+
 local function terminal_base_key(info)
   return info.custom_name or (info.dir_name .. ":" .. info.shell_name)
 end
@@ -540,7 +682,7 @@ local function compute_terminal_info(bufnr)
 
   local clean_dir = strip_trailing_sep(dir)
   local dir_name
-  if clean_dir == "" then
+  if clean_dir == "" or clean_dir == "/" then
     dir_name = "/"
   elseif HOME_DIR and clean_dir == HOME_DIR then
     dir_name = "~"

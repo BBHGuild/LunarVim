@@ -193,6 +193,12 @@ M.toggle_lazygit = function(opts)
   require("lvim.core.terminal").lazygit_toggle(opts)
 end
 
+---Open a new listed terminal buffer rooted at the current project/submodule
+---@param opts? { dir?: string, use_root?: boolean }
+M.open_terminal_buffer = function(opts)
+  return require("lvim.core.terminal").open_terminal_buffer(opts)
+end
+
 ---Cycle to next/previous buffer via bufferline with native fallback
 ---@param direction "next"|"prev"
 M.cycle_buffer = function(direction)

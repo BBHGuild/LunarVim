@@ -42,6 +42,7 @@ These shortcuts work consistently across Normal, Insert, Visual, and Terminal mo
 | `<M-f>` | Normal / Insert / Visual / Term | Search recent files (`oldfiles`) |
 | `<C-s>` | Normal / Insert / Visual / Term | Live grep text in project |
 | `<C-g>` | Normal / Insert / Visual / Term | Toggle Lazygit |
+| `<C-t>` | Normal / Insert / Visual / Term | Open new terminal buffer in current project/submodule root |
 | `<M-H>` / `<M-L>` | Normal / Insert / Visual / Term | Reorder current buffer left / right in Bufferline |
 | `<M-Space>` | Insert / Term | Open `<leader>` menu (Which-Key) |
 
