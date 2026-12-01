@@ -1859,4 +1859,118 @@ describe("fork core modules", function()
       assert.is_true(ok_lsp, tostring(lsp_err))
     end)
   end)
+
+  describe("modifier keymaps and which-key <leader>k menus", function()
+    it("merges default opts in set_keymaps and preserves descriptions without binding <C-o>/<M-o>", function()
+      local defaults = keymappings.get_defaults()
+      assert.is_nil(defaults.term_mode["<C-o>"])
+      assert.is_nil(defaults.term_mode["<M-o>"])
+      assert.is_nil(defaults.normal_mode["<C-o>"])
+
+      local fired = 0
+      keymappings.set_keymaps("n", "<M-z>", {
+        function()
+          fired = fired + 1
+        end,
+        { desc = "Test alt action" },
+      })
+
+      local found = nil
+      for _, km in ipairs(vim.api.nvim_get_keymap "n") do
+        if km.lhs == "<M-z>" then
+          found = km
+          break
+        end
+      end
+      assert.is_table(found)
+      assert.equal("Test alt action", found.desc)
+      assert.equal(1, found.silent)
+      assert.equal(1, found.noremap)
+      found.callback()
+      assert.equal(1, fired)
+
+      pcall(vim.api.nvim_del_keymap, "n", "<M-z>")
+    end)
+
+    it("populates <leader>ka and <leader>kc dynamically, collapses digits, filters defaults, and respects overrides", function()
+      local wk = require "lvim.core.which-key"
+      wk.config()
+
+      local mappings = lvim.builtin.which_key.mappings
+      assert.is_table(mappings.k)
+      assert.equal("Keys", mappings.k.name)
+      assert.equal("Alt", mappings.k.a.name)
+      assert.equal("Ctrl", mappings.k.c.name)
+
+      local orig_get_keymap = vim.api.nvim_get_keymap
+      local invoked = 0
+      local fake_maps = {
+        n = {
+          { lhs = "<M-f>", desc = "Recent files", callback = function() invoked = invoked + 1 end },
+          { lhs = "<M-O>", desc = "Toggle symbols dock", callback = function() end },
+          { lhs = "<M-h>", rhs = "<C-W>h", desc = "Window left" },
+          { lhs = "<M-H>", desc = "Move buffer prev", callback = function() end },
+          { lhs = "<C-E>", desc = "Toggle explorer", callback = function() end },
+          { lhs = "<C-L>", desc = ":help CTRL-L-default", rhs = "<Cmd>nohlsearch<CR>" },
+          { lhs = "<C-W>d", desc = "Show diagnostics", callback = function() end },
+        },
+        t = {
+          { lhs = "<M-Space>", desc = "Open leader menu", callback = function() end },
+          { lhs = "<M-Esc>", rhs = "<C-\\><C-N>", desc = "Exit terminal mode" },
+          { lhs = "<C-N>", rhs = "<C-\\><C-N>", desc = "Exit terminal mode" },
+          { lhs = "<C-Bslash>", rhs = "<C-\\><C-N>", desc = "Exit terminal mode" },
+          { lhs = "<C-S-Tab>", desc = "Buffer picker", callback = function() end },
+          { lhs = "<C-Tab>", desc = "Buffer picker", callback = function() end },
+        },
+        i = {},
+        x = {},
+      }
+      for d = 1, 9 do
+        table.insert(fake_maps.n, {
+          lhs = string.format("<M-%d>", d),
+          desc = string.format("Go to buffer %d", d),
+          callback = function() end,
+        })
+      end
+
+      -- Pre-existing user override must be preserved
+      mappings.k.a["r"] = { function() end, "Alt+r · Rename terminal (term)" }
+
+      vim.api.nvim_get_keymap = function(mode)
+        return fake_maps[mode] or {}
+      end
+      local ok, err = pcall(function()
+        wk.populate_modifier_menus(mappings)
+        -- Second call must be idempotent (e.g. must not re-expand collapsed 2..9)
+        wk.populate_modifier_menus(mappings)
+      end)
+      vim.api.nvim_get_keymap = orig_get_keymap
+      assert.is_true(ok, tostring(err))
+
+      -- Alt menu checks (case preserved, digits collapsed, <Esc> skipped, user override kept)
+      assert.equal("Alt+f · Recent files", mappings.k.a["f"][2])
+      assert.equal("Alt+O · Toggle symbols dock", mappings.k.a["O"][2])
+      assert.equal("Alt+h · Window left", mappings.k.a["h"][2])
+      assert.equal("Alt+H · Move buffer prev", mappings.k.a["H"][2])
+      assert.equal("Alt+Space · Open leader menu", mappings.k.a["<Space>"][2])
+      assert.equal("Alt+1..9 · Go to buffer", mappings.k.a["1"][2])
+      assert.is_nil(mappings.k.a["2"])
+      assert.is_nil(mappings.k.a["9"])
+      assert.is_nil(mappings.k.a["<Esc>"])
+      assert.equal("Alt+r · Rename terminal (term)", mappings.k.a["r"][2])
+
+      -- Normal-mode action executes directly
+      mappings.k.a["f"][1]()
+      assert.equal(1, invoked)
+
+      -- Ctrl menu checks (lowercased letter, built-in :help filtered, multi-key <C-w>d skipped, <C-Bslash> normalized)
+      assert.equal("Ctrl+e · Toggle explorer", mappings.k.c["e"][2])
+      assert.equal("Ctrl+n · Exit terminal mode", mappings.k.c["n"][2])
+      assert.equal("Ctrl+\\ · Exit terminal mode", mappings.k.c["\\"][2])
+      assert.equal("Ctrl+Tab · Buffer picker", mappings.k.c["<Tab>"][2])
+      assert.is_nil(mappings.k.c["l"])
+      assert.is_nil(mappings.k.c["w"])
+      assert.is_nil(mappings.k.c["<S-Tab>"])
+    end)
+  end)
 end)

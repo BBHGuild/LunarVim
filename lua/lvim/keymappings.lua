@@ -133,6 +133,37 @@ local cross_mode_shortcuts = {
   ["<C-t>"] = nav "open_terminal_buffer",
 }
 
+local default_descriptions = {
+  ["<A-j>"] = "Move line down",
+  ["<A-k>"] = "Move line up",
+  ["<M-Space>"] = "Open leader menu",
+  ["<M-Esc>"] = "Exit terminal mode",
+  ["<C-Esc>"] = "Exit terminal mode",
+  ["<S-Esc>"] = "Exit terminal mode",
+  ["<C-Up>"] = "Shrink window height",
+  ["<C-Down>"] = "Grow window height",
+  ["<C-Left>"] = "Shrink window width",
+  ["<C-Right>"] = "Grow window width",
+  ["<C-q>"] = "Toggle quickfix",
+  ["<C-Tab>"] = "Buffer picker",
+  ["<C-S-Tab>"] = "Buffer picker",
+  ["<M-H>"] = "Move buffer prev",
+  ["<M-L>"] = "Move buffer next",
+  ["<C-e>"] = "Toggle explorer",
+  ["<C-p>"] = "Find files",
+  ["<M-f>"] = "Recent files",
+  ["<C-s>"] = "Live grep",
+  ["<C-g>"] = "Toggle Lazygit",
+  ["<C-t>"] = "New terminal buffer",
+  ["<C-w>h"] = "Window left",
+  ["<C-w>j"] = "Window down",
+  ["<C-w>k"] = "Window up",
+  ["<C-w>l"] = "Window right",
+  ["<C-w>w"] = "Next window",
+  ["<C-w>c"] = "Close window",
+  ["<C-w>p"] = "Previous window",
+}
+
 -- Register cross-mode IDE shortcuts on visual_block_mode ("x", visual-only) rather than
 -- visual_mode ("v") so LuaSnip Select mode stays clean.
 for _, mode in ipairs { "insert_mode", "normal_mode", "term_mode", "visual_block_mode" } do
@@ -172,7 +203,7 @@ end
 function M.set_keymaps(mode, key, val)
   local opt = default_opts
   if type(val) == "table" then
-    opt = val[2]
+    opt = vim.tbl_extend("force", default_opts, val[2] or {})
     val = val[1]
   end
   if val then
@@ -203,7 +234,17 @@ end
 
 -- Load the default keymappings
 function M.load_defaults()
-  M.load(M.get_defaults())
+  for mode, mapping in pairs(M.get_defaults()) do
+    local translated_mode = mode_adapters[mode] or mode
+    for k, v in pairs(mapping) do
+      local desc = default_descriptions[k]
+      if desc and type(v) ~= "table" then
+        M.set_keymaps(translated_mode, k, { v, { desc = desc } })
+      else
+        M.set_keymaps(translated_mode, k, v)
+      end
+    end
+  end
   lvim.keys = lvim.keys or {}
   for idx, _ in pairs(defaults) do
     if not lvim.keys[idx] then

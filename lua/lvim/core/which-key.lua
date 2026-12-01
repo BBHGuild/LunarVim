@@ -244,6 +244,12 @@ M.config = function()
           "Git Diff",
         },
       },
+      k = {
+        name = "Keys",
+        a = { name = "Alt" },
+        c = { name = "Ctrl" },
+        k = { "<cmd>Telescope keymaps<cr>", "All Keymaps" },
+      },
       l = {
         name = "LSP",
         a = { "<cmd>lua vim.lsp.buf.code_action()<cr>", "Code Action" },
@@ -435,6 +441,179 @@ M.clear_mappings = function(prev_mappings, prev_opts)
   end
 end
 
+local MODIFIER_MODE_ORDER = { "n", "t", "i", "x" }
+local MODIFIER_MODE_LABELS = {
+  n = "Normal",
+  t = "Terminal",
+  i = "Insert",
+  x = "Visual",
+}
+
+local SPECIAL_KEY_MAP = {
+  bslash = { trigger = "\\", display = "\\" },
+  space = { trigger = "<Space>", display = "Space" },
+  tab = { trigger = "<Tab>", display = "Tab" },
+  up = { trigger = "<Up>", display = "Up" },
+  down = { trigger = "<Down>", display = "Down" },
+  left = { trigger = "<Left>", display = "Left" },
+  right = { trigger = "<Right>", display = "Right" },
+}
+
+local SKIPPED_SPECIAL_KEYS = {
+  esc = true,
+  ["s-tab"] = true,
+}
+
+local function is_builtin_default_map(km)
+  local desc = type(km.desc) == "string" and km.desc or ""
+  local rhs = type(km.rhs) == "string" and km.rhs or ""
+  if desc:match "^:help%s" or desc:match "%-default$" or rhs:match "^:help%s" then
+    return true
+  end
+  if rhs:match "^<Plug>" or (type(km.lhs) == "string" and km.lhs:match "^<Plug>") then
+    return true
+  end
+  return false
+end
+
+local function parse_modifier_lhs(lhs)
+  if type(lhs) ~= "string" then
+    return nil
+  end
+  local mod, body = lhs:match "^<([MmAaCc])%-(.-)>$"
+  if not mod or not body or body == "" or body:find "[<>]" then
+    return nil
+  end
+
+  local group = (mod == "C" or mod == "c") and "c" or "a"
+  local lower_body = body:lower()
+  if SKIPPED_SPECIAL_KEYS[lower_body] then
+    return nil
+  end
+
+  local special = SPECIAL_KEY_MAP[lower_body]
+  if special then
+    return group, special.trigger, special.display
+  end
+
+  if #body == 1 then
+    if group == "c" and body:match "^%u$" then
+      local lc = body:lower()
+      return group, lc, lc
+    end
+    return group, body, body
+  end
+
+  return nil
+end
+
+local function format_fallback_desc(km)
+  if type(km.desc) == "string" and vim.trim(km.desc) ~= "" then
+    return vim.trim(km.desc)
+  end
+  if type(km.rhs) == "string" and vim.trim(km.rhs) ~= "" then
+    return vim.trim(km.rhs)
+  end
+  return "Custom shortcut"
+end
+
+local function collapse_digit_entries(entries)
+  local prefix = nil
+  for d = 1, 9 do
+    local entry = entries[tostring(d)]
+    if not entry then
+      return
+    end
+    local base = entry.desc:match "^(.-)%s*%d+$"
+    if not base or base == "" then
+      return
+    end
+    if prefix == nil then
+      prefix = base
+    elseif prefix ~= base then
+      return
+    end
+  end
+
+  local first = entries["1"]
+  first.display = "1..9"
+  first.desc = prefix
+  for d = 2, 9 do
+    entries[tostring(d)] = nil
+  end
+end
+
+---Dynamically populate `<leader>ka` (Alt) and `<leader>kc` (Ctrl) from live keymaps.
+---Preserves user-defined entries and filters out Neovim built-in defaults.
+---@param mappings table?
+M.populate_modifier_menus = function(mappings)
+  if type(mappings) ~= "table" or type(mappings.k) ~= "table" then
+    return
+  end
+
+  local targets = {
+    a = type(mappings.k.a) == "table" and mappings.k.a or nil,
+    c = type(mappings.k.c) == "table" and mappings.k.c or nil,
+  }
+  if not targets.a and not targets.c then
+    return
+  end
+
+  local collected = { a = {}, c = {} }
+  for _, mode in ipairs(MODIFIER_MODE_ORDER) do
+    for _, km in ipairs(vim.api.nvim_get_keymap(mode)) do
+      if not is_builtin_default_map(km) then
+        local group, trigger, display = parse_modifier_lhs(km.lhs)
+        if group and targets[group] then
+          local existing = collected[group][trigger]
+          local desc = format_fallback_desc(km)
+          if not existing then
+            collected[group][trigger] = {
+              display = display,
+              desc = desc,
+              has_desc = type(km.desc) == "string" and vim.trim(km.desc) ~= "",
+              mode = mode,
+              has_normal = mode == "n",
+              rhs = km.rhs,
+              callback = km.callback,
+            }
+          elseif not existing.has_desc and type(km.desc) == "string" and vim.trim(km.desc) ~= "" then
+            existing.desc = desc
+            existing.has_desc = true
+          end
+        end
+      end
+    end
+  end
+
+  for _, group in ipairs { "a", "c" } do
+    local target = targets[group]
+    if target then
+      local entries = collected[group]
+      collapse_digit_entries(entries)
+      local mod_label = group == "a" and "Alt" or "Ctrl"
+      for trigger, entry in pairs(entries) do
+        if target[trigger] == nil then
+          local key_label = mod_label .. "+" .. entry.display
+          local label = key_label .. " · " .. entry.desc
+          local action
+          if entry.has_normal then
+            action = entry.callback or entry.rhs
+          else
+            local mode_name = MODIFIER_MODE_LABELS[entry.mode] or entry.mode
+            action = function()
+              vim.notify(string.format("Use %s in %s mode: %s", key_label, mode_name, entry.desc), vim.log.levels.INFO)
+            end
+          end
+          if action ~= nil then
+            target[trigger] = { action, label }
+          end
+        end
+      end
+    end
+  end
+end
+
 M.setup = function()
   local which_key = require "which-key"
 
@@ -445,6 +624,8 @@ M.setup = function()
 
   local mappings = lvim.builtin.which_key.mappings
   local vmappings = lvim.builtin.which_key.vmappings
+
+  M.populate_modifier_menus(mappings)
 
   which_key.register(mappings, opts)
   which_key.register(vmappings, vopts)
