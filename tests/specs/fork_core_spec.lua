@@ -891,6 +891,7 @@ describe("fork core modules", function()
       assert.same({ "solidity" }, forge_lsp.filetypes)
       assert.is_table(forge_lsp.cmd)
       assert.is_function(forge_lsp.root_dir)
+      assert.is_function(forge_lsp.on_new_config)
       assert.is_table(configs.forge_lsp)
 
       assert.is_nil(trace_lsp.on_attach)
@@ -898,6 +899,61 @@ describe("fork core modules", function()
       assert.is_table(trace_lsp.cmd)
       assert.is_function(trace_lsp.root_dir)
       assert.is_table(configs.trace_lsp)
+    end)
+
+    it("switches forge_lsp to on-demand indexing only for large Solidity workspaces", function()
+      local forge_lsp = require "lvim.lsp.providers.forge_lsp"
+      local small_dir = vim.fn.tempname()
+      local large_dir = vim.fn.tempname()
+
+      local ok, err = pcall(function()
+        -- Small workspace: 5 project files + >100 excluded files in lib/ and nested .git repo
+        vim.fn.mkdir(small_dir .. "/src", "p")
+        vim.fn.mkdir(small_dir .. "/lib/dep", "p")
+        vim.fn.mkdir(small_dir .. "/nested_repo/.git", "p")
+        vim.fn.mkdir(small_dir .. "/nested_repo/src", "p")
+        for i = 1, 5 do
+          vim.fn.writefile({}, string.format("%s/src/C%d.sol", small_dir, i))
+        end
+        for i = 1, 120 do
+          vim.fn.writefile({}, string.format("%s/lib/dep/D%d.sol", small_dir, i))
+          vim.fn.writefile({}, string.format("%s/nested_repo/src/N%d.sol", small_dir, i))
+        end
+
+        local small_cfg = {}
+        forge_lsp.on_new_config(small_cfg, small_dir)
+        assert.is_nil(small_cfg.init_options)
+
+        -- Large workspace: >100 non-excluded .sol files (e.g. PoC monorepos like DeFiHackLabs)
+        vim.fn.mkdir(large_dir .. "/src/test/2026-01", "p")
+        for i = 1, 105 do
+          vim.fn.writefile({}, string.format("%s/src/test/2026-01/Poc%d_exp.sol", large_dir, i))
+        end
+
+        local large_cfg = {}
+        forge_lsp.on_new_config(large_cfg, large_dir)
+        assert.same({ exclude = { "**" } }, large_cfg.init_options.indexing)
+        assert.same({}, large_cfg.init_options.flychecks)
+        assert.is_truthy(vim.json.encode(large_cfg.init_options):find('"flychecks":%[%s*%]'))
+
+        -- Preserves explicit user overrides without mutating the original table
+        local shared_opts = {
+          indexing = { exclude = { "src/test/**" } },
+          sourceChangeDebounce = 300,
+        }
+        local custom_cfg = { init_options = shared_opts }
+        forge_lsp.on_new_config(custom_cfg, large_dir)
+        assert.same({ exclude = { "src/test/**" } }, custom_cfg.init_options.indexing)
+        assert.same({}, custom_cfg.init_options.flychecks)
+        assert.equal(300, custom_cfg.init_options.sourceChangeDebounce)
+        assert.is_nil(shared_opts.flychecks)
+      end)
+
+      vim.fn.delete(small_dir, "rf")
+      vim.fn.delete(large_dir, "rf")
+      if not ok then
+        error(err)
+      end
     end)
   end)
 

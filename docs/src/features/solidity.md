@@ -11,6 +11,7 @@ Instead of relying on fragile external npm packages (such as `solidity-ls` or `n
 ### Key Benefits
 - **Zero NPM Dependencies**: Eliminates `spawn solc ENOENT` errors and heavy NodeJS runtime dependencies.
 - **Accurate Project Context**: Reads `foundry.toml` and `remappings.txt` natively, providing instant resolution of OpenZeppelin, Solmate, and other dependencies.
+- **Large-Workspace Memory Guard**: Automatically switches `forge lsp` (`solar-lsp`) to on-demand open-file indexing (`indexing.exclude = { "**" }`, `flychecks = {}`) in repositories with more than 100 `.sol` files outside excluded/dependency folders (such as multi-hundred-PoC collections like `DeFiHackLabs`), preventing multi-gigabyte eager indexing OOM kills while preserving `foundry.toml`, remappings, and transitive import resolution for open files.
 - **Position Encoding**: Fully compatible with Neovim 0.10+ and 0.11+ UTF-8/UTF-16 position encodings without telescope deprecation warnings.
 
 ### How It Works
