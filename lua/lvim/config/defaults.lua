@@ -68,12 +68,6 @@ return {
     ---@usage string[]: directories where automatic session save/restore is skipped
     exclude_dirs = { "~", "/", "/tmp" },
   },
-  buffer_switcher = {
-    ---@usage boolean: auto-confirm the hovered buffer after a slight delay when cycling with <C-Tab>/<C-S-Tab> (Default: true)
-    auto_select = true,
-    ---@usage number: delay in ms before auto-selecting the hovered buffer (Default: 500)
-    auto_select_delay = 500,
-  },
   keys = {},
 
   use_icons = true,

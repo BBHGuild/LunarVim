@@ -56,7 +56,6 @@ describe("fork core modules", function()
   end)
 
   after_each(function()
-    navigation._cancel_buffer_switcher()
     pcall(vim.cmd, "cclose")
     pcall(vim.cmd, "lclose")
     if vim.fn.tabpagenr "$" > 1 then
@@ -269,6 +268,7 @@ describe("fork core modules", function()
     it("exposes backward-compatible navigation helpers on lvim.core.terminal", function()
       local helpers = {
         "focus_main_window",
+        "switch_recent_buffer",
         "open_buffer_picker",
         "toggle_explorer",
         "find_files",
@@ -555,7 +555,7 @@ describe("fork core modules", function()
       assert.same({ b2, b3, b1 }, after_restore)
     end)
 
-    it("orders Telescope buffer picker by MRU and auto-selects hovered buffer on <C-Tab> for rapid ping-pong switching", function()
+    it("switches immediately between two recent buffers on switch_recent_buffer and opens MRU picker on open_buffer_picker", function()
       assert.is_true(ensure_telescope_rtp(), "telescope.nvim should be available in test runtime")
       local telescope_core = require "lvim.core.telescope"
       telescope_core.config()
@@ -563,7 +563,6 @@ describe("fork core modules", function()
 
       local action_state = require "telescope.actions.state"
       local actions = require "telescope.actions"
-      local orig_switcher_cfg = vim.deepcopy(lvim.buffer_switcher)
 
       -- Keep listed buffers clean and deterministic for this test
       for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -572,15 +571,32 @@ describe("fork core modules", function()
         end
       end
 
+      local orig_notify = vim.notify
+      local notices = {}
       local ok, err = pcall(function()
-        lvim.buffer_switcher = { auto_select = true, auto_select_delay = 80 }
+        vim.notify = function(msg, level)
+          notices[#notices + 1] = { msg = msg, level = level }
+        end
+
         navigation._reset_mru()
         navigation.setup_mru()
 
+        -- 0 listed buffers: notifies cleanly and returns false
+        assert.is_false(navigation.switch_recent_buffer())
+        assert.equal(1, #notices)
+        assert.is_truthy(notices[1].msg:find "No open buffers")
+
         local b1 = track_buf(vim.api.nvim_create_buf(true, true))
+        vim.api.nvim_buf_set_name(b1, "/tmp/mru_alpha.lua")
+        vim.api.nvim_set_current_buf(b1)
+
+        -- Only 1 listed buffer: quiet no-op
+        assert.is_false(navigation.switch_recent_buffer())
+        assert.equal(1, #notices)
+        assert.equal(b1, vim.api.nvim_get_current_buf())
+
         local b2 = track_buf(vim.api.nvim_create_buf(true, true))
         local b3 = track_buf(vim.api.nvim_create_buf(true, true))
-        vim.api.nvim_buf_set_name(b1, "/tmp/mru_alpha.lua")
         vim.api.nvim_buf_set_name(b2, "/tmp/mru_beta.lua")
         vim.api.nvim_buf_set_name(b3, "/tmp/mru_gamma.lua")
 
@@ -588,8 +604,28 @@ describe("fork core modules", function()
         vim.api.nvim_set_current_buf(b2)
         vim.api.nvim_set_current_buf(b3)
 
+        -- 1. Instant <C-Tab> toggle bounces immediately between b3 and b2 with zero delay
+        assert.is_true(navigation.switch_recent_buffer())
+        assert.equal(b2, vim.api.nvim_get_current_buf())
+        assert.is_true(navigation.switch_recent_buffer())
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+        assert.is_true(navigation.switch_recent_buffer())
+        assert.equal(b2, vim.api.nvim_get_current_buf())
+
+        -- Works even when invoked from an auxiliary window (e.g. NvimTree)
+        local main_win = vim.api.nvim_get_current_win()
+        local tree_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.bo[tree_buf].filetype = "NvimTree"
+        vim.cmd "vsplit"
+        local tree_win = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(tree_win, tree_buf)
+        assert.is_true(navigation.switch_recent_buffer())
+        assert.equal(main_win, vim.api.nvim_get_current_win())
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+        pcall(vim.api.nvim_win_close, tree_win, true)
+
+        -- 2. <C-S-Tab> opens MRU-ordered Telescope picker hovering entry #2 (b2) and stays open until Enter/Esc
         local function wait_picker_ready()
-          -- Drain Telescope's synthetic `initial_mode = "normal"` (`A<Esc>`) typeahead just like interactive Neovim
           vim.api.nvim_feedkeys("", "nx", false)
           local ready = vim.wait(1000, function()
             if vim.bo.filetype ~= "TelescopePrompt" then
@@ -601,18 +637,7 @@ describe("fork core modules", function()
           assert.is_true(ready, "Telescope buffer picker should open and populate selection")
         end
 
-        local function close_if_open()
-          if vim.bo.filetype == "TelescopePrompt" then
-            pcall(actions.close, vim.api.nvim_get_current_buf())
-            vim.wait(300, function()
-              return vim.bo.filetype ~= "TelescopePrompt"
-            end, 10)
-          end
-          vim.api.nvim_feedkeys("", "nx", false)
-        end
-
-        -- 1. Single <C-Tab> opens MRU list [b3, b2, b1], hovers b2, and auto-selects b2 after delay
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
+        navigation.open_buffer_picker()
         wait_picker_ready()
         local picker = action_state.get_current_picker(vim.api.nvim_get_current_buf())
         local order = {}
@@ -620,100 +645,38 @@ describe("fork core modules", function()
           order[#order + 1] = item.bufnr
         end
         assert.same({ b3, b2, b1 }, order)
-        assert.equal(b2, action_state.get_selected_entry().bufnr)
+        assert.equal(b2, picker:get_selection().bufnr)
 
-        local switched_to_b2 = vim.wait(1000, function()
-          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b2
+        -- Picker stays open (does not auto-close) and lets user cycle with <C-Tab> and confirm with <CR>
+        vim.wait(150, function()
+          return vim.bo.filetype ~= "TelescopePrompt"
         end, 10)
-        assert.is_true(switched_to_b2, "auto-select should switch to hovered previous buffer b2")
-
-        -- 2. Immediate second <C-Tab> bounces right back to b3 (rapid ping-pong within same second)
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
-        wait_picker_ready()
-        assert.equal(b3, action_state.get_selected_entry().bufnr)
-
-        local switched_back_to_b3 = vim.wait(1000, function()
-          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b3
-        end, 10)
-        assert.is_true(switched_back_to_b3, "second <C-Tab> should auto-switch back to b3")
-
-        -- 3. Cycling with <C-Tab> while open advances to 3rd MRU buffer (b1) and resets timer
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 140, direction = "next" }
-        wait_picker_ready()
-        assert.equal(b2, action_state.get_selected_entry().bufnr)
+        assert.equal("TelescopePrompt", vim.bo.filetype)
 
         vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-Tab>", true, false, true), "tx", false)
-        assert.equal(b1, action_state.get_selected_entry().bufnr)
+        assert.equal(b1, picker:get_selection().bufnr)
 
-        local switched_to_b1 = vim.wait(1000, function()
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "tx", false)
+        local selected_b1 = vim.wait(500, function()
           return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b1
         end, 10)
-        assert.is_true(switched_to_b1, "cycled <C-Tab> should auto-select b1")
+        assert.is_true(selected_b1, "<CR> should switch to selected buffer b1")
 
-        -- 4. Opening with <C-S-Tab> (direction = prev) wraps to the last MRU buffer (b2) and steps backward
-        -- Current MRU order is now [b1, b3, b2]
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 140, direction = "prev" }
-        wait_picker_ready()
-        assert.equal(b2, action_state.get_selected_entry().bufnr)
-
-        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-S-Tab>", true, false, true), "tx", false)
-        assert.equal(b3, action_state.get_selected_entry().bufnr)
-
-        local switched_prev_to_b3 = vim.wait(1000, function()
-          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b3
-        end, 10)
-        assert.is_true(switched_prev_to_b3, "cycled <C-S-Tab> should auto-select b3")
-
-        -- 5. Pressing a non-cycle key (j or i) cancels auto-select so user can browse or filter normally
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 60, direction = "next" }
-        wait_picker_ready()
-        vim.api.nvim_feedkeys("j", "tx", false)
-        vim.wait(180, function()
-          return vim.bo.filetype ~= "TelescopePrompt"
-        end, 10)
-        assert.equal("TelescopePrompt", vim.bo.filetype)
-        close_if_open()
-
-        -- Pressing <Esc> cancels auto-select and returns to the original buffer with MRU preserved
-        assert.equal(b3, vim.api.nvim_get_current_buf())
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
-        wait_picker_ready()
-        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "tx", false)
-        local closed_on_esc = vim.wait(300, function()
-          return vim.bo.filetype ~= "TelescopePrompt"
-        end, 10)
-        assert.is_true(closed_on_esc, "<Esc> should close buffer picker cleanly")
-        vim.wait(140, function()
-          return false
-        end, 10)
+        -- Now MRU is [b1, b3, b2], so <C-Tab> toggles between b1 and b3
+        assert.is_true(navigation.switch_recent_buffer())
         assert.equal(b3, vim.api.nvim_get_current_buf())
 
-        -- 6. Manual open without auto_select (<leader>bf) stays open without auto-selecting
-        navigation.open_buffer_picker()
-        wait_picker_ready()
-        vim.wait(180, function()
-          return vim.bo.filetype ~= "TelescopePrompt"
-        end, 10)
-        assert.equal("TelescopePrompt", vim.bo.filetype)
-        close_if_open()
-
-        -- 7. Disabling via lvim.buffer_switcher.auto_select = false prevents auto-select
-        lvim.buffer_switcher.auto_select = false
-        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 60, direction = "next" }
-        wait_picker_ready()
-        vim.wait(180, function()
-          return vim.bo.filetype ~= "TelescopePrompt"
-        end, 10)
-        assert.equal("TelescopePrompt", vim.bo.filetype)
-        close_if_open()
+        -- Deleting b1 leaves [b3, b2], so <C-Tab> falls back cleanly to b2
+        vim.api.nvim_buf_delete(b1, { force = true })
+        assert.is_true(navigation.switch_recent_buffer())
+        assert.equal(b2, vim.api.nvim_get_current_buf())
       end)
 
-      navigation._cancel_buffer_switcher()
+      vim.notify = orig_notify
       if vim.bo.filetype == "TelescopePrompt" then
         pcall(actions.close, vim.api.nvim_get_current_buf())
       end
       vim.api.nvim_feedkeys("", "nx", false)
-      lvim.buffer_switcher = orig_switcher_cfg
       assert.is_true(ok, tostring(err))
     end)
 

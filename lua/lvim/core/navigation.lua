@@ -1,5 +1,4 @@
 local M = {}
-local uv = vim.uv or vim.loop
 
 M.AUX_FILETYPES = {
   NvimTree = true,
@@ -23,26 +22,10 @@ local ESC_MODES = {
 }
 
 local MRU_AUGROUP = "lvim_buffer_mru"
-local SWITCHER_AUGROUP = "lvim_buffer_switcher_auto_select"
-local SWITCHER_ON_KEY_NS = vim.api.nvim_create_namespace "lvim_buffer_switcher_on_key"
-local DEFAULT_AUTO_SELECT_DELAY_MS = 500
-
-local CYCLE_KEYS = {
-  [vim.api.nvim_replace_termcodes("<C-Tab>", true, false, true)] = true,
-  [vim.api.nvim_replace_termcodes("<C-S-Tab>", true, false, true)] = true,
-  [vim.api.nvim_replace_termcodes("<Tab>", true, false, true)] = true,
-  [vim.api.nvim_replace_termcodes("<S-Tab>", true, false, true)] = true,
-}
-
-local IGNORED_ON_KEY = {
-  [vim.api.nvim_replace_termcodes("<MouseMove>", true, false, true)] = true,
-  [vim.api.nvim_replace_termcodes("<Ignore>", true, false, true)] = true,
-}
 
 local mru_seq = 0
 local mru_visited = {}
 local mru_sort_cache = nil
-local active_switcher_cancel = nil
 
 local function is_trackable_buffer(bufnr)
   if type(bufnr) ~= "number" or bufnr <= 0 or not vim.api.nvim_buf_is_valid(bufnr) then
@@ -153,15 +136,6 @@ M._reset_mru = function()
   mru_seq = 0
   mru_visited = {}
   mru_sort_cache = nil
-end
-
----Cancel any pending Ctrl+Tab auto-select timer and listeners
-M._cancel_buffer_switcher = function()
-  if active_switcher_cancel then
-    local fn = active_switcher_cancel
-    active_switcher_cancel = nil
-    pcall(fn)
-  end
 end
 
 local function get_mru_sort_cache()
@@ -314,181 +288,57 @@ local function with_telescope(fn)
   fn(builtin)
 end
 
-local function get_buffer_switcher_config()
-  local cfg = type(lvim) == "table" and lvim.buffer_switcher or nil
-  local auto_select = true
-  local delay = DEFAULT_AUTO_SELECT_DELAY_MS
-  if type(cfg) == "table" then
-    if cfg.auto_select ~= nil then
-      auto_select = cfg.auto_select == true
-    end
-    if type(cfg.auto_select_delay) == "number" then
-      delay = cfg.auto_select_delay
-    elseif cfg.auto_select_delay == false then
-      auto_select = false
-    end
-  elseif cfg == false then
-    auto_select = false
+local function focus_existing_telescope_prompt()
+  local cur_ft = vim.bo.filetype
+  if cur_ft == "TelescopePrompt" then
+    return true
   end
-  return {
-    auto_select = auto_select and delay > 0,
-    auto_select_delay = delay,
-  }
+  if cur_ft == "TelescopeResults" or cur_ft == "TelescopePreview" then
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "TelescopePrompt" then
+        vim.api.nvim_set_current_win(win)
+        return true
+      end
+    end
+  end
+  return false
 end
 
-local function attach_auto_select_controller(prompt_bufnr, map, delay_ms, direction)
-  M._cancel_buffer_switcher()
-
-  local actions = require "telescope.actions"
-  local action_state = require "telescope.actions.state"
-  local picker = action_state.get_current_picker(prompt_bufnr)
-
-  local timer = uv and uv.new_timer and uv.new_timer() or nil
-  local active = true
-  local completed_once = false
-
-  local function stop_timer()
-    if timer then
-      pcall(timer.stop, timer)
-    end
+---Immediately switch to the most recently used other listed buffer
+---@return boolean switched
+M.switch_recent_buffer = function()
+  if focus_existing_telescope_prompt() then
+    return false
   end
 
-  local function cancel()
-    if not active then
-      return
-    end
-    active = false
-    if active_switcher_cancel == cancel then
-      active_switcher_cancel = nil
-    end
-    if timer then
-      pcall(timer.stop, timer)
-      if not timer:is_closing() then
-        pcall(timer.close, timer)
-      end
-      timer = nil
-    end
-    pcall(vim.on_key, nil, SWITCHER_ON_KEY_NS)
-    pcall(vim.api.nvim_del_augroup_by_name, SWITCHER_AUGROUP)
-  end
+  M.focus_main_window()
 
-  active_switcher_cancel = cancel
-
-  local function confirm()
-    if not active then
-      return
-    end
-    if
-      not vim.api.nvim_buf_is_valid(prompt_bufnr)
-      or vim.api.nvim_get_current_buf() ~= prompt_bufnr
-      or vim.bo[prompt_bufnr].filetype ~= "TelescopePrompt"
-    then
-      cancel()
-      return
-    end
-
-    local mode = vim.api.nvim_get_mode().mode
-    local prefix = mode:sub(1, 1)
-    if prefix ~= "n" and prefix ~= "i" then
-      cancel()
-      return
-    end
-
-    local cur_picker = action_state.get_current_picker(prompt_bufnr)
-    local entry = cur_picker and cur_picker.get_selection and cur_picker:get_selection() or nil
-    if not cur_picker or not entry then
-      cancel()
-      return
-    end
-
-    cancel()
-    if prefix == "i" then
-      pcall(vim.cmd, "stopinsert")
-    end
-    pcall(actions.select_default, prompt_bufnr)
-  end
-
-  local function arm_timer()
-    if not active or not timer or delay_ms <= 0 then
-      return
-    end
-    stop_timer()
-    timer:start(delay_ms, 0, vim.schedule_wrap(confirm))
-  end
-
-  local function make_step_action(delta)
-    local move_action = delta > 0 and actions.move_selection_worse or actions.move_selection_better
-    return function(bufnr)
-      local cur_picker = action_state.get_current_picker(bufnr)
-      if cur_picker and cur_picker._selection_row == nil then
-        local results = cur_picker.finder and cur_picker.finder.results
-        local count = type(results) == "table" and #results or 0
-        if count > 0 then
-          local cur_idx = cur_picker.default_selection_index or 1
-          cur_picker.default_selection_index = ((cur_idx - 1 + delta) % count) + 1
-        end
-      else
-        move_action(bufnr)
-      end
-      if active then
-        arm_timer()
+  local cur_buf = vim.api.nvim_get_current_buf()
+  local listed_count = 0
+  local candidates = {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if is_trackable_buffer(buf) then
+      listed_count = listed_count + 1
+      if buf ~= cur_buf then
+        candidates[#candidates + 1] = buf
       end
     end
   end
 
-  local step_next = make_step_action(1)
-  local step_prev = make_step_action(-1)
-
-  map({ "n", "i" }, "<C-Tab>", step_next)
-  map({ "n", "i" }, "<Tab>", step_next)
-  map({ "n", "i" }, "<C-S-Tab>", step_prev)
-  map({ "n", "i" }, "<S-Tab>", step_prev)
-
-  local group = vim.api.nvim_create_augroup(SWITCHER_AUGROUP, { clear = true })
-  vim.api.nvim_create_autocmd({ "BufLeave", "BufWinLeave", "BufWipeout", "TextChanged", "TextChangedI" }, {
-    group = group,
-    buffer = prompt_bufnr,
-    callback = cancel,
-  })
-  vim.api.nvim_create_autocmd("FocusLost", {
-    group = group,
-    callback = cancel,
-  })
-
-  vim.on_key(function(_, typed)
-    if not active then
-      return
-    end
-    if not typed or typed == "" then
-      return
-    end
-    if CYCLE_KEYS[typed] or IGNORED_ON_KEY[typed] then
-      return
-    end
-    cancel()
-  end, SWITCHER_ON_KEY_NS)
-
-  if picker and picker.register_completion_callback then
-    picker:register_completion_callback(function(self)
-      if completed_once then
-        return
-      end
-      completed_once = true
-      if
-        direction == "prev"
-        and self._selection_row ~= nil
-        and self.results_win
-        and vim.api.nvim_win_is_valid(self.results_win)
-      then
-        pcall(vim.api.nvim_win_set_cursor, self.results_win, { self._selection_row + 1, 0 })
-      end
-      if active then
-        arm_timer()
-      end
-    end)
-  else
-    arm_timer()
+  if listed_count == 0 then
+    vim.notify("No open buffers yet", vim.log.levels.INFO, { title = "Buffers" })
+    return false
   end
+  if #candidates == 0 then
+    return false
+  end
+
+  table.sort(candidates, M.sort_buffers_mru)
+  local target = candidates[1]
+  if target and vim.api.nvim_buf_is_valid(target) then
+    return pcall(vim.api.nvim_set_current_buf, target)
+  end
+  return false
 end
 
 local function count_eligible_buffers(picker_cfg, cur_buf)
@@ -509,21 +359,10 @@ local function count_eligible_buffers(picker_cfg, cur_buf)
   return count
 end
 
----Open the Telescope buffer picker from an active editing window
----@param opts? { auto_select?: boolean, auto_select_delay?: number, direction?: "next"|"prev" }
-M.open_buffer_picker = function(opts)
-  opts = opts or {}
-  local cur_ft = vim.bo.filetype
-  if cur_ft == "TelescopePrompt" then
+---Open the Telescope buffer picker ordered by most recent usage
+M.open_buffer_picker = function()
+  if focus_existing_telescope_prompt() then
     return
-  end
-  if cur_ft == "TelescopeResults" or cur_ft == "TelescopePreview" then
-    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "TelescopePrompt" then
-        vim.api.nvim_set_current_win(win)
-        return
-      end
-    end
   end
 
   local has_listed = false
@@ -549,59 +388,14 @@ M.open_buffer_picker = function(opts)
 
     local cur_buf = vim.api.nvim_get_current_buf()
     local eligible_count = count_eligible_buffers(picker_cfg, cur_buf)
-    local direction = opts.direction == "prev" and "prev" or "next"
     local ignore_current = picker_cfg.ignore_current_buffer == true
+    local default_selection_index = (eligible_count > 1 and not ignore_current) and 2 or 1
 
-    local default_selection_index = 1
-    if eligible_count > 1 then
-      if direction == "prev" then
-        default_selection_index = eligible_count
-      elseif not ignore_current then
-        default_selection_index = 2
-      end
-    end
-
-    local switcher_cfg = get_buffer_switcher_config()
-    local delay_ms = type(opts.auto_select_delay) == "number" and opts.auto_select_delay
-      or switcher_cfg.auto_select_delay
-    local use_auto_select = opts.auto_select == true and switcher_cfg.auto_select and delay_ms > 0
-
-    local picker_opts = {
+    builtin.buffers {
       default_selection_index = default_selection_index,
       sort_buffers = picker_cfg.sort_buffers or M.sort_buffers_mru,
       selection_strategy = picker_cfg.selection_strategy or "closest",
     }
-
-    if use_auto_select then
-      picker_opts.attach_mappings = function(prompt_bufnr, map)
-        attach_auto_select_controller(prompt_bufnr, map, delay_ms, direction)
-        return true
-      end
-    elseif direction == "prev" then
-      picker_opts.attach_mappings = function(prompt_bufnr)
-        local ok_state, action_state = pcall(require, "telescope.actions.state")
-        local picker = ok_state and action_state.get_current_picker(prompt_bufnr) or nil
-        if picker and picker.register_completion_callback then
-          local scrolled = false
-          picker:register_completion_callback(function(self)
-            if scrolled then
-              return
-            end
-            scrolled = true
-            if
-              self._selection_row ~= nil
-              and self.results_win
-              and vim.api.nvim_win_is_valid(self.results_win)
-            then
-              pcall(vim.api.nvim_win_set_cursor, self.results_win, { self._selection_row + 1, 0 })
-            end
-          end)
-        end
-        return true
-      end
-    end
-
-    builtin.buffers(picker_opts)
   end)
 end
 

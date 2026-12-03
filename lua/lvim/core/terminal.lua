@@ -873,6 +873,7 @@ local navigation = require "lvim.core.navigation"
 
 -- Backward-compatible aliases for user configs calling navigation helpers on lvim.core.terminal
 M.focus_main_window = navigation.focus_main_window
+M.switch_recent_buffer = navigation.switch_recent_buffer
 M.open_buffer_picker = navigation.open_buffer_picker
 M.toggle_explorer = navigation.toggle_explorer
 M.find_files = navigation.find_files

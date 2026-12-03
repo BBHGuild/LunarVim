@@ -117,12 +117,8 @@ local defaults = {
 }
 
 local cross_mode_shortcuts = {
-  ["<C-Tab>"] = function()
-    require("lvim.core.navigation").open_buffer_picker { auto_select = true, direction = "next" }
-  end,
-  ["<C-S-Tab>"] = function()
-    require("lvim.core.navigation").open_buffer_picker { auto_select = true, direction = "prev" }
-  end,
+  ["<C-Tab>"] = nav "switch_recent_buffer",
+  ["<C-S-Tab>"] = nav "open_buffer_picker",
   ["<M-H>"] = function()
     require("lvim.core.navigation").move_buffer "prev"
   end,
@@ -149,8 +145,8 @@ local default_descriptions = {
   ["<C-Left>"] = "Shrink window width",
   ["<C-Right>"] = "Grow window width",
   ["<C-q>"] = "Toggle quickfix",
-  ["<C-Tab>"] = "Buffer picker",
-  ["<C-S-Tab>"] = "Buffer picker",
+  ["<C-Tab>"] = "Switch recent buffer",
+  ["<C-S-Tab>"] = "Buffer picker (MRU)",
   ["<M-H>"] = "Move buffer prev",
   ["<M-L>"] = "Move buffer next",
   ["<C-e>"] = "Toggle explorer",

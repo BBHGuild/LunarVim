@@ -149,13 +149,8 @@ function M:reload()
       prev_session_state = package.loaded["lvim.core.session"]._get_state()
     end
     local prev_mru_state = nil
-    if package.loaded["lvim.core.navigation"] then
-      if package.loaded["lvim.core.navigation"]._cancel_buffer_switcher then
-        package.loaded["lvim.core.navigation"]._cancel_buffer_switcher()
-      end
-      if package.loaded["lvim.core.navigation"]._get_mru_state then
-        prev_mru_state = package.loaded["lvim.core.navigation"]._get_mru_state()
-      end
+    if package.loaded["lvim.core.navigation"] and package.loaded["lvim.core.navigation"]._get_mru_state then
+      prev_mru_state = package.loaded["lvim.core.navigation"]._get_mru_state()
     end
 
     reload("lvim.utils.hooks").run_pre_reload()
