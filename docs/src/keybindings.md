@@ -36,7 +36,7 @@ These shortcuts work consistently across Normal, Insert, Visual, and Terminal mo
 
 | Key | Mode | Description |
 | :--- | :--- | :--- |
-| `<C-Tab>` / `<C-S-Tab>` | Normal / Insert / Visual / Term | Open Telescope buffer picker |
+| `<C-Tab>` / `<C-S-Tab>` | Normal / Insert / Visual / Term | Quick-switch recent buffers in MRU order (auto-selects hovered buffer after a short delay) |
 | `<C-e>` | Normal / Insert / Visual / Term | Toggle file explorer (`NvimTree`) |
 | `<C-p>` | Normal / Insert / Visual / Term | Find files in project |
 | `<M-f>` | Normal / Insert / Visual / Term | Search recent files (`oldfiles`) |
@@ -56,7 +56,7 @@ These shortcuts work consistently across Normal, Insert, Visual, and Terminal mo
 | `<S-h>` / `H` | Normal | Switch to previous buffer (`BufferLineCyclePrev`) |
 | `]b` / `[b` | Normal | Jump to next / previous buffer (`:bnext` / `:bprevious`) |
 | `<M-H>` / `<M-L>` | Normal / Insert / Visual / Term | Move (reorder) current buffer left / right (`BufferLineMovePrev` / `BufferLineMoveNext`) |
-| `<C-Tab>` / `<C-S-Tab>` | Normal / Insert / Visual / Term | Open Telescope buffer picker (sorted in bufferline order) |
+| `<C-Tab>` / `<C-S-Tab>` | Normal / Insert / Visual / Term | Open Telescope buffer picker sorted by most recent usage (auto-selects hovered buffer after a short delay) |
 | `<leader>b` | Normal | Open Buffers menu in Which-Key (`j` pick, `f` find, `b`/`n` prev/next, `c` close, `e` pick close, `h`/`l` close left/right, `D`/`L` sort) |
 | `<leader>br` | Normal | Rename current terminal buffer tab (`:TerminalRename`) |
 

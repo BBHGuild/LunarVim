@@ -19,6 +19,20 @@ local function ensure_lspconfig_rtp()
   end
 end
 
+local function ensure_telescope_rtp()
+  if pcall(require, "telescope.builtin") then
+    return true
+  end
+  local opt_dir = join_paths(get_runtime_dir(), "site", "pack", "lazy", "opt")
+  for _, plugin in ipairs { "plenary.nvim", "telescope.nvim" } do
+    local dir = join_paths(opt_dir, plugin)
+    if vim.fn.isdirectory(dir) == 1 then
+      vim.opt.rtp:append(dir)
+    end
+  end
+  return pcall(require, "telescope.builtin")
+end
+
 describe("fork core modules", function()
   local created_bufs = {}
 
@@ -42,6 +56,7 @@ describe("fork core modules", function()
   end)
 
   after_each(function()
+    navigation._cancel_buffer_switcher()
     pcall(vim.cmd, "cclose")
     pcall(vim.cmd, "lclose")
     if vim.fn.tabpagenr "$" > 1 then
@@ -486,6 +501,219 @@ describe("fork core modules", function()
 
       vim.notify = orig_notify
       vim.api.nvim_list_bufs = orig_list_bufs
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("tracks listed buffers in sub-second MRU order, ignores aux/unlisted buffers, and survives reload snapshots", function()
+      navigation._reset_mru()
+      navigation.setup_mru()
+
+      local b1 = track_buf(vim.api.nvim_create_buf(true, true))
+      local b2 = track_buf(vim.api.nvim_create_buf(true, true))
+      local b3 = track_buf(vim.api.nvim_create_buf(true, true))
+      local b4 = track_buf(vim.api.nvim_create_buf(true, true))
+      local unlisted = track_buf(vim.api.nvim_create_buf(false, true))
+      local aux_buf = track_buf(vim.api.nvim_create_buf(false, true))
+      vim.bo[aux_buf].filetype = "NvimTree"
+
+      -- Rapid sub-second switches where getbufinfo().lastused is identical across all buffers
+      vim.api.nvim_set_current_buf(b1)
+      vim.api.nvim_set_current_buf(b3)
+      vim.api.nvim_set_current_buf(b2)
+      vim.api.nvim_set_current_buf(b4)
+      vim.api.nvim_set_current_buf(b2)
+
+      -- Entering unlisted/aux or floating windows must not corrupt listed MRU order
+      local float_win = vim.api.nvim_open_win(b1, true, {
+        relative = "editor",
+        width = 10,
+        height = 2,
+        row = 1,
+        col = 1,
+      })
+      pcall(vim.api.nvim_win_close, float_win, true)
+      vim.api.nvim_set_current_buf(unlisted)
+      vim.api.nvim_set_current_buf(aux_buf)
+      vim.api.nvim_set_current_buf(b2)
+
+      local list = { b1, b2, b3, b4 }
+      table.sort(list, navigation.sort_buffers_mru)
+      assert.same({ b2, b4, b3, b1 }, list)
+
+      -- Deleting a buffer removes its MRU entry cleanly
+      vim.api.nvim_buf_delete(b4, { force = true })
+      local after_delete = { b1, b2, b3 }
+      table.sort(after_delete, navigation.sort_buffers_mru)
+      assert.same({ b2, b3, b1 }, after_delete)
+
+      -- Snapshot/restore preserves exact order across hot reload
+      local snap = navigation._get_mru_state()
+      navigation._reset_mru()
+      navigation._restore_mru_state(snap)
+      local after_restore = { b1, b2, b3 }
+      table.sort(after_restore, navigation.sort_buffers_mru)
+      assert.same({ b2, b3, b1 }, after_restore)
+    end)
+
+    it("orders Telescope buffer picker by MRU and auto-selects hovered buffer on <C-Tab> for rapid ping-pong switching", function()
+      assert.is_true(ensure_telescope_rtp(), "telescope.nvim should be available in test runtime")
+      local telescope_core = require "lvim.core.telescope"
+      telescope_core.config()
+      telescope_core.setup()
+
+      local action_state = require "telescope.actions.state"
+      local actions = require "telescope.actions"
+      local orig_switcher_cfg = vim.deepcopy(lvim.buffer_switcher)
+
+      -- Keep listed buffers clean and deterministic for this test
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+          vim.bo[buf].buflisted = false
+        end
+      end
+
+      local ok, err = pcall(function()
+        lvim.buffer_switcher = { auto_select = true, auto_select_delay = 80 }
+        navigation._reset_mru()
+        navigation.setup_mru()
+
+        local b1 = track_buf(vim.api.nvim_create_buf(true, true))
+        local b2 = track_buf(vim.api.nvim_create_buf(true, true))
+        local b3 = track_buf(vim.api.nvim_create_buf(true, true))
+        vim.api.nvim_buf_set_name(b1, "/tmp/mru_alpha.lua")
+        vim.api.nvim_buf_set_name(b2, "/tmp/mru_beta.lua")
+        vim.api.nvim_buf_set_name(b3, "/tmp/mru_gamma.lua")
+
+        vim.api.nvim_set_current_buf(b1)
+        vim.api.nvim_set_current_buf(b2)
+        vim.api.nvim_set_current_buf(b3)
+
+        local function wait_picker_ready()
+          -- Drain Telescope's synthetic `initial_mode = "normal"` (`A<Esc>`) typeahead just like interactive Neovim
+          vim.api.nvim_feedkeys("", "nx", false)
+          local ready = vim.wait(1000, function()
+            if vim.bo.filetype ~= "TelescopePrompt" then
+              return false
+            end
+            local cur = action_state.get_current_picker(vim.api.nvim_get_current_buf())
+            return cur ~= nil and cur:get_selection() ~= nil
+          end, 10)
+          assert.is_true(ready, "Telescope buffer picker should open and populate selection")
+        end
+
+        local function close_if_open()
+          if vim.bo.filetype == "TelescopePrompt" then
+            pcall(actions.close, vim.api.nvim_get_current_buf())
+            vim.wait(300, function()
+              return vim.bo.filetype ~= "TelescopePrompt"
+            end, 10)
+          end
+          vim.api.nvim_feedkeys("", "nx", false)
+        end
+
+        -- 1. Single <C-Tab> opens MRU list [b3, b2, b1], hovers b2, and auto-selects b2 after delay
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
+        wait_picker_ready()
+        local picker = action_state.get_current_picker(vim.api.nvim_get_current_buf())
+        local order = {}
+        for _, item in ipairs(picker.finder.results) do
+          order[#order + 1] = item.bufnr
+        end
+        assert.same({ b3, b2, b1 }, order)
+        assert.equal(b2, action_state.get_selected_entry().bufnr)
+
+        local switched_to_b2 = vim.wait(1000, function()
+          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b2
+        end, 10)
+        assert.is_true(switched_to_b2, "auto-select should switch to hovered previous buffer b2")
+
+        -- 2. Immediate second <C-Tab> bounces right back to b3 (rapid ping-pong within same second)
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
+        wait_picker_ready()
+        assert.equal(b3, action_state.get_selected_entry().bufnr)
+
+        local switched_back_to_b3 = vim.wait(1000, function()
+          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b3
+        end, 10)
+        assert.is_true(switched_back_to_b3, "second <C-Tab> should auto-switch back to b3")
+
+        -- 3. Cycling with <C-Tab> while open advances to 3rd MRU buffer (b1) and resets timer
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 140, direction = "next" }
+        wait_picker_ready()
+        assert.equal(b2, action_state.get_selected_entry().bufnr)
+
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-Tab>", true, false, true), "tx", false)
+        assert.equal(b1, action_state.get_selected_entry().bufnr)
+
+        local switched_to_b1 = vim.wait(1000, function()
+          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b1
+        end, 10)
+        assert.is_true(switched_to_b1, "cycled <C-Tab> should auto-select b1")
+
+        -- 4. Opening with <C-S-Tab> (direction = prev) wraps to the last MRU buffer (b2) and steps backward
+        -- Current MRU order is now [b1, b3, b2]
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 140, direction = "prev" }
+        wait_picker_ready()
+        assert.equal(b2, action_state.get_selected_entry().bufnr)
+
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-S-Tab>", true, false, true), "tx", false)
+        assert.equal(b3, action_state.get_selected_entry().bufnr)
+
+        local switched_prev_to_b3 = vim.wait(1000, function()
+          return vim.bo.filetype ~= "TelescopePrompt" and vim.api.nvim_get_current_buf() == b3
+        end, 10)
+        assert.is_true(switched_prev_to_b3, "cycled <C-S-Tab> should auto-select b3")
+
+        -- 5. Pressing a non-cycle key (j or i) cancels auto-select so user can browse or filter normally
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 60, direction = "next" }
+        wait_picker_ready()
+        vim.api.nvim_feedkeys("j", "tx", false)
+        vim.wait(180, function()
+          return vim.bo.filetype ~= "TelescopePrompt"
+        end, 10)
+        assert.equal("TelescopePrompt", vim.bo.filetype)
+        close_if_open()
+
+        -- Pressing <Esc> cancels auto-select and returns to the original buffer with MRU preserved
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 80, direction = "next" }
+        wait_picker_ready()
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "tx", false)
+        local closed_on_esc = vim.wait(300, function()
+          return vim.bo.filetype ~= "TelescopePrompt"
+        end, 10)
+        assert.is_true(closed_on_esc, "<Esc> should close buffer picker cleanly")
+        vim.wait(140, function()
+          return false
+        end, 10)
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+
+        -- 6. Manual open without auto_select (<leader>bf) stays open without auto-selecting
+        navigation.open_buffer_picker()
+        wait_picker_ready()
+        vim.wait(180, function()
+          return vim.bo.filetype ~= "TelescopePrompt"
+        end, 10)
+        assert.equal("TelescopePrompt", vim.bo.filetype)
+        close_if_open()
+
+        -- 7. Disabling via lvim.buffer_switcher.auto_select = false prevents auto-select
+        lvim.buffer_switcher.auto_select = false
+        navigation.open_buffer_picker { auto_select = true, auto_select_delay = 60, direction = "next" }
+        wait_picker_ready()
+        vim.wait(180, function()
+          return vim.bo.filetype ~= "TelescopePrompt"
+        end, 10)
+        assert.equal("TelescopePrompt", vim.bo.filetype)
+        close_if_open()
+      end)
+
+      navigation._cancel_buffer_switcher()
+      if vim.bo.filetype == "TelescopePrompt" then
+        pcall(actions.close, vim.api.nvim_get_current_buf())
+      end
+      vim.api.nvim_feedkeys("", "nx", false)
+      lvim.buffer_switcher = orig_switcher_cfg
       assert.is_true(ok, tostring(err))
     end)
 

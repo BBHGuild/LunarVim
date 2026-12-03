@@ -65,42 +65,8 @@ local function rename_selected_terminal(prompt_bufnr)
   end)
 end
 
-local bufferline_pos_cache = nil
-
-local function get_bufferline_positions()
-  if bufferline_pos_cache ~= nil then
-    return bufferline_pos_cache
-  end
-  local pos = {}
-  local ok, bl = pcall(require, "bufferline")
-  if ok and bl.get_elements then
-    local ok_el, res = pcall(bl.get_elements)
-    if ok_el and res and res.elements then
-      for idx, elem in ipairs(res.elements) do
-        if elem.id then
-          pos[elem.id] = idx
-        end
-      end
-    end
-  end
-  bufferline_pos_cache = pos
-  vim.schedule(function()
-    bufferline_pos_cache = nil
-  end)
-  return pos
-end
-
-local function sort_buffers_by_bufferline(a, b)
-  local pos = get_bufferline_positions()
-  local pa, pb = pos[a], pos[b]
-  if pa and pb then
-    return pa < pb
-  elseif pa then
-    return true
-  elseif pb then
-    return false
-  end
-  return a < b
+local function sort_buffers_mru(a, b)
+  return require("lvim.core.navigation").sort_buffers_mru(a, b)
 end
 
 local function make_bottom_layout(width_ratio, no_preview_height_ratio)
@@ -203,7 +169,8 @@ function M.config()
       },
       buffers = {
         initial_mode = "normal",
-        sort_buffers = sort_buffers_by_bufferline,
+        selection_strategy = "closest",
+        sort_buffers = sort_buffers_mru,
         layout_config = buffer_picker_layout,
         mappings = {
           i = {

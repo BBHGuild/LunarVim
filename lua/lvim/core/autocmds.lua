@@ -169,6 +169,7 @@ function M.load_defaults()
   M.configure_save_on_focus_change()
   require("lvim.core.markdown_format").configure()
   require("lvim.core.session").configure()
+  require("lvim.core.navigation").setup_mru()
   require("lvim.core.split-winbar").setup()
 end
 

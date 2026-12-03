@@ -117,8 +117,12 @@ local defaults = {
 }
 
 local cross_mode_shortcuts = {
-  ["<C-Tab>"] = nav "open_buffer_picker",
-  ["<C-S-Tab>"] = nav "open_buffer_picker",
+  ["<C-Tab>"] = function()
+    require("lvim.core.navigation").open_buffer_picker { auto_select = true, direction = "next" }
+  end,
+  ["<C-S-Tab>"] = function()
+    require("lvim.core.navigation").open_buffer_picker { auto_select = true, direction = "prev" }
+  end,
   ["<M-H>"] = function()
     require("lvim.core.navigation").move_buffer "prev"
   end,

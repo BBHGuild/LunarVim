@@ -148,6 +148,15 @@ function M:reload()
     if package.loaded["lvim.core.session"] and package.loaded["lvim.core.session"]._get_state then
       prev_session_state = package.loaded["lvim.core.session"]._get_state()
     end
+    local prev_mru_state = nil
+    if package.loaded["lvim.core.navigation"] then
+      if package.loaded["lvim.core.navigation"]._cancel_buffer_switcher then
+        package.loaded["lvim.core.navigation"]._cancel_buffer_switcher()
+      end
+      if package.loaded["lvim.core.navigation"]._get_mru_state then
+        prev_mru_state = package.loaded["lvim.core.navigation"]._get_mru_state()
+      end
+    end
 
     reload("lvim.utils.hooks").run_pre_reload()
 
@@ -156,6 +165,12 @@ function M:reload()
     for _, mod in ipairs(RELOADABLE_CORE_MODULES) do
       reload(mod)
     end
+
+    local navigation = require "lvim.core.navigation"
+    if prev_mru_state and navigation._restore_mru_state then
+      navigation._restore_mru_state(prev_mru_state)
+    end
+    navigation.setup_mru()
 
     local session = reload "lvim.core.session"
     if prev_session_state and session._restore_state then
