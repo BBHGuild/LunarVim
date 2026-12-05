@@ -158,6 +158,11 @@ function M.config()
     pickers = {
       find_files = {
         hidden = true,
+        -- Return a fresh table per invocation so telescope's `hidden = true` flag
+        -- appends cleanly without mutating shared config, and exclude `.git/` when using rg.
+        find_command = vim.fn.executable "rg" == 1 and function()
+          return { "rg", "--files", "--color=never", "--glob=!.git/" }
+        end or nil,
         layout_config = file_picker_layout,
       },
       live_grep = {

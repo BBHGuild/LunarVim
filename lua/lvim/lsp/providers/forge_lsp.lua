@@ -46,14 +46,20 @@ local function exceeds_sol_file_limit(root_dir, limit)
     normalized_root = "/"
   end
 
-  local queue = { normalized_root }
-  local head = 1
+  local stack = { normalized_root }
   local sol_count = 0
   local visited_dirs = 0
 
-  while head <= #queue and visited_dirs < MAX_SCAN_DIRS do
-    local dir = queue[head]
-    head = head + 1
+  while #stack > 0 do
+    if visited_dirs >= MAX_SCAN_DIRS then
+      -- Massive directory trees (e.g. monorepos with thousands of nested folders)
+      -- should always use on-demand indexing rather than falling back to eager
+      -- whole-workspace indexing when the scan budget is exhausted.
+      return true
+    end
+
+    local dir = stack[#stack]
+    stack[#stack] = nil
     visited_dirs = visited_dirs + 1
 
     local prefix = dir == "/" and "" or dir
@@ -81,7 +87,7 @@ local function exceeds_sol_file_limit(root_dir, limit)
         elseif entry_type == "directory" then
           if name:sub(1, 1) ~= "." and not EXCLUDED_DIRS[name] then
             if not uv.fs_lstat(full_path .. "/.git") then
-              queue[#queue + 1] = full_path
+              stack[#stack + 1] = full_path
             end
           end
         end

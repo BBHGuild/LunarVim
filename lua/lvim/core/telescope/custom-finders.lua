@@ -106,8 +106,44 @@ function M.view_lunarvim_changelog()
     :find()
 end
 
+local LARGE_GIT_INDEX_BYTES = 2 * 1024 * 1024
+
+local function is_large_git_repo(git_marker)
+  local uv = vim.uv or vim.loop
+  if not uv or type(git_marker) ~= "string" or git_marker == "" then
+    return false
+  end
+  local stat = uv.fs_stat(git_marker)
+  if not stat then
+    return false
+  end
+  local index_path = nil
+  if stat.type == "directory" then
+    index_path = git_marker .. "/index"
+  elseif stat.type == "file" then
+    local f = io.open(git_marker, "r")
+    if f then
+      local line = f:read "*l"
+      f:close()
+      local gitdir = line and line:match "^gitdir:%s*(.-)%s*$"
+      if gitdir and gitdir ~= "" then
+        if not gitdir:match "^/" and not gitdir:match "^%a:[/\\]" then
+          gitdir = vim.fs.dirname(git_marker) .. "/" .. gitdir
+        end
+        index_path = gitdir .. "/index"
+      end
+    end
+  end
+  if not index_path then
+    return false
+  end
+  local idx_stat = uv.fs_stat(index_path)
+  return idx_stat ~= nil and type(idx_stat.size) == "number" and idx_stat.size >= LARGE_GIT_INDEX_BYTES
+end
+
 -- Smartly opens either git_files or find_files, depending on whether the working directory is
--- contained in a Git repo.
+-- contained in a Git repo. On very large Git repositories, prefer multi-threaded `rg --files`
+-- via `find_files` because `git ls-files --others` walks directories single-threaded.
 function M.find_project_files(opts)
   local builtin = load_telescope "telescope.builtin"
   if not builtin then
@@ -116,8 +152,8 @@ function M.find_project_files(opts)
   local clean_opts = opts and vim.tbl_extend("force", {}, opts) or {}
   local uv = vim.uv or vim.loop
   local cwd = clean_opts.cwd or uv.cwd()
-  local is_git = cwd and #vim.fs.find(".git", { upward = true, path = cwd }) > 0
-  if is_git then
+  local git_marker = cwd and vim.fs.find(".git", { upward = true, path = cwd })[1] or nil
+  if git_marker and not (clean_opts.git_command == nil and vim.fn.executable "rg" == 1 and is_large_git_repo(git_marker)) then
     local ok = pcall(builtin.git_files, vim.tbl_extend("force", {}, clean_opts))
     if ok then
       return

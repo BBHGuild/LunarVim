@@ -1146,6 +1146,146 @@ describe("fork core modules", function()
         error(err)
       end
     end)
+
+    it("switches forge_lsp to on-demand indexing on wide/deep directory trees via DFS", function()
+      local forge_lsp = require "lvim.lsp.providers.forge_lsp"
+      local wide_dir = vim.fn.tempname()
+
+      local ok, err = pcall(function()
+        -- Create many sibling dirs plus >100 nested .sol files under one branch
+        for i = 1, 50 do
+          vim.fn.mkdir(string.format("%s/empty_%02d", wide_dir, i), "p")
+        end
+        for i = 1, 105 do
+          local addr_dir = string.format("%s/test/Addresses/mainnet/contracts/2025/0x%04d", wide_dir, i)
+          vim.fn.mkdir(addr_dir, "p")
+          vim.fn.writefile({}, addr_dir .. "/Contract.sol")
+        end
+
+        local cfg = {}
+        forge_lsp.on_new_config(cfg, wide_dir)
+        assert.same({ exclude = { "**" } }, cfg.init_options.indexing)
+        assert.same({}, cfg.init_options.flychecks)
+      end)
+
+      vim.fn.delete(wide_dir, "rf")
+      if not ok then
+        error(err)
+      end
+    end)
+
+    it("scopes pyright root_dir cleanly on large git monorepos without Python root markers", function()
+      local pyright = require "lvim.lsp.providers.pyright"
+      assert.is_true(pyright.single_file_support)
+      assert.is_function(pyright.root_dir)
+
+      local small_repo = vim.fn.tempname()
+      local large_repo = vim.fn.tempname()
+
+      local ok, err = pcall(function()
+        -- Normal git repo without pyproject.toml -> resolves to git root
+        vim.fn.mkdir(small_repo .. "/.git", "p")
+        vim.fn.writefile({ "small" }, small_repo .. "/.git/index")
+        vim.fn.mkdir(small_repo .. "/pkg", "p")
+        local small_py = small_repo .. "/pkg/app.py"
+        vim.fn.writefile({}, small_py)
+        assert.equal(small_repo, pyright.root_dir(small_py))
+
+        -- Large git monorepo (.git/index >= 2 MiB) without Python markers
+        vim.fn.mkdir(large_repo .. "/.git", "p")
+        local f = assert(io.open(large_repo .. "/.git/index", "wb"))
+        f:seek("set", 2 * 1024 * 1024)
+        f:write "\0"
+        f:close()
+
+        vim.fn.mkdir(large_repo .. "/script", "p")
+        vim.fn.mkdir(large_repo .. "/docs/crawler/lib", "p")
+        vim.fn.mkdir(large_repo .. "/subproj/pkg", "p")
+        vim.fn.writefile({}, large_repo .. "/docs/crawler/lib/__init__.py")
+        vim.fn.writefile({}, large_repo .. "/subproj/pyproject.toml")
+
+        local root_py = large_repo .. "/top.py"
+        local script_py = large_repo .. "/script/run.py"
+        local pkg_py = large_repo .. "/docs/crawler/lib/rpc.py"
+        local subproj_py = large_repo .. "/subproj/pkg/mod.py"
+        vim.fn.writefile({}, root_py)
+        vim.fn.writefile({}, script_py)
+        vim.fn.writefile({}, pkg_py)
+        vim.fn.writefile({}, subproj_py)
+
+        -- Explicit Python project marker always wins
+        assert.equal(large_repo .. "/subproj", pyright.root_dir(subproj_py))
+        -- Script dir stays scoped to script/
+        assert.equal(large_repo .. "/script", pyright.root_dir(script_py))
+        -- Nested __init__.py package resolves to parent crawler root (not monorepo root)
+        assert.equal(large_repo .. "/docs/crawler", pyright.root_dir(pkg_py))
+        -- Top-level file in massive repo falls back to single-file mode (nil)
+        assert.is_nil(pyright.root_dir(root_py))
+      end)
+
+      vim.fn.delete(small_repo, "rf")
+      vim.fn.delete(large_repo, "rf")
+      if not ok then
+        error(err)
+      end
+    end)
+
+    it("excludes .git in telescope find_files and uses rg find_files on large git repos", function()
+      local telescope_core = require "lvim.core.telescope"
+      telescope_core.config()
+      local find_cmd = lvim.builtin.telescope.pickers.find_files.find_command
+      if vim.fn.executable "rg" == 1 then
+        assert.is_function(find_cmd)
+        local cmd1 = find_cmd()
+        local cmd2 = find_cmd()
+        assert.not_equal(cmd1, cmd2)
+        assert.equal("rg", cmd1[1])
+        assert.is_true(vim.tbl_contains(cmd1, "--glob=!.git/"))
+      end
+
+      local custom_finders = require "lvim.core.telescope.custom-finders"
+      local small_repo = vim.fn.tempname()
+      local large_repo = vim.fn.tempname()
+      local called = {}
+      local orig_builtin = package.loaded["telescope.builtin"]
+
+      package.loaded["telescope.builtin"] = {
+        git_files = function(opts)
+          called[#called + 1] = { fn = "git_files", cwd = opts.cwd }
+        end,
+        find_files = function(opts)
+          called[#called + 1] = { fn = "find_files", cwd = opts.cwd }
+        end,
+      }
+
+      local ok, err = pcall(function()
+        vim.fn.mkdir(small_repo .. "/.git", "p")
+        vim.fn.writefile({ "small" }, small_repo .. "/.git/index")
+
+        vim.fn.mkdir(large_repo .. "/.git", "p")
+        local f = assert(io.open(large_repo .. "/.git/index", "wb"))
+        f:seek("set", 2 * 1024 * 1024)
+        f:write "\0"
+        f:close()
+
+        custom_finders.find_project_files { cwd = small_repo }
+        custom_finders.find_project_files { cwd = large_repo }
+
+        assert.equal("git_files", called[1].fn)
+        if vim.fn.executable "rg" == 1 then
+          assert.equal("find_files", called[2].fn)
+        else
+          assert.equal("git_files", called[2].fn)
+        end
+      end)
+
+      package.loaded["telescope.builtin"] = orig_builtin
+      vim.fn.delete(small_repo, "rf")
+      vim.fn.delete(large_repo, "rf")
+      if not ok then
+        error(err)
+      end
+    end)
   end)
 
   describe("lvim.core.autocmds save_on_focus_change", function()
