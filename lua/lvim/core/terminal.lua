@@ -148,7 +148,12 @@ end
 
 M._exec_toggle = function(opts)
   local Terminal = require("toggleterm.terminal").Terminal
-  local term = Terminal:new { cmd = opts.cmd, count = opts.count, direction = opts.direction }
+  local term = Terminal:new {
+    cmd = opts.cmd,
+    dir = opts.dir or M.resolve_project_root(),
+    count = opts.count,
+    direction = opts.direction,
+  }
   term:toggle(opts.size, opts.direction)
 end
 
@@ -393,11 +398,48 @@ M.resolve_git_root = function(use_root, bufnr)
   return vim.fn.getcwd()
 end
 
----Resolve the nearest project/submodule root for the current buffer context
+local function is_hex_workspace_dirname(name)
+  if type(name) ~= "string" then
+    return false
+  end
+  local len = #name
+  if (len ~= 42 and len ~= 66) or name:sub(1, 2) ~= "0x" then
+    return false
+  end
+  return name:sub(3):match "^%x+$" ~= nil
+end
+
+local function resolve_hex_workspace_root(start_dir)
+  if type(start_dir) ~= "string" or start_dir == "" then
+    return nil
+  end
+  local cur = strip_trailing_sep(start_dir)
+  while cur ~= "" and cur ~= "/" and not cur:match "^%a:[/\\]?$" do
+    if uv and uv.fs_stat and uv.fs_stat(cur .. "/.git") then
+      return nil
+    end
+    if is_hex_workspace_dirname(path_tail(cur)) then
+      return cur
+    end
+    local parent = vim.fs.dirname(cur)
+    if not parent or parent == cur then
+      break
+    end
+    cur = strip_trailing_sep(parent)
+  end
+  return nil
+end
+
+---Resolve the nearest project, 0x target/incident, or submodule root for the current buffer context
 ---@param bufnr? integer
 ---@return string
 M.resolve_project_root = function(bufnr)
   local start_dir = M.resolve_context_dir(bufnr)
+  local hex_root = resolve_hex_workspace_root(start_dir)
+  if hex_root then
+    return hex_root
+  end
+
   local patterns = (lvim and lvim.builtin and lvim.builtin.project and lvim.builtin.project.patterns) or { ".git" }
   local markers = {}
   for _, pat in ipairs(patterns) do

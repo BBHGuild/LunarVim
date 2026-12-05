@@ -318,6 +318,37 @@ describe("fork core modules", function()
         assert.equal(incident, terminal.resolve_project_root(ibuf))
         assert.equal(tmp, terminal.resolve_git_root(false, ibuf))
 
+        -- Flat-repo 0x<40-hex> address dir and 0x<64-hex> tx-hash dir resolve project root to the 0x dir
+        -- while git root still resolves to the flat repo root
+        local addr_dir = tmp .. "/test/Addresses/bsc/liquidityPools/PancakeSwapV2/2021/0x00093912A2Bc24E76efDa5625cD7dc3c4341b5c8"
+        local addr_src = addr_dir .. "/src"
+        local tx_dir = tmp .. "/test/2026/11/0xd5a678978cfece2a1a6d31696d2e92af4be6a0e57e29f12000d138296a8679fd"
+        local tx_src = tx_dir .. "/src"
+        vim.fn.mkdir(addr_src, "p")
+        vim.fn.mkdir(tx_src, "p")
+        local addr_file = addr_src .. "/Pair.sol"
+        local tx_file = tx_src .. "/Exploit.sol"
+        vim.fn.writefile({ "// pair" }, addr_file)
+        vim.fn.writefile({ "// exploit" }, tx_file)
+
+        local abuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(abuf, addr_file)
+        assert.equal(addr_dir, terminal.resolve_project_root(abuf))
+        assert.equal(tmp, terminal.resolve_git_root(false, abuf))
+
+        local txbuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(txbuf, tx_file)
+        assert.equal(tx_dir, terminal.resolve_project_root(txbuf))
+        assert.equal(tmp, terminal.resolve_git_root(false, txbuf))
+
+        -- Non-hex repo root file still resolves to repo root
+        local root_file = tmp .. "/foundry.toml"
+        vim.fn.writefile({ "[profile.default]" }, root_file)
+        local rbuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(rbuf, root_file)
+        assert.equal(tmp, terminal.resolve_project_root(rbuf))
+        assert.equal(tmp, terminal.resolve_git_root(false, rbuf))
+
         -- Terminal buffer name fallback resolves submodule cwd
         local tbuf = make_fake_term_buf("term://" .. sub_src .. "//999999:/bin/sh", true)
         assert.equal(sub_src, terminal.get_terminal_cwd(tbuf))

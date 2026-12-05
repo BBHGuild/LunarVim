@@ -214,12 +214,6 @@ M.config = function()
           end,
           "Lazygit",
         },
-        G = {
-          function()
-            require("lvim.core.terminal").lazygit_toggle { use_root = true }
-          end,
-          "Lazygit (workspace root)",
-        },
         j = { "<cmd>lua require 'gitsigns'.nav_hunk('next', {navigation_message = false})<cr>", "Next Hunk" },
         k = { "<cmd>lua require 'gitsigns'.nav_hunk('prev', {navigation_message = false})<cr>", "Prev Hunk" },
         l = { "<cmd>lua require 'gitsigns'.blame_line()<cr>", "Blame" },
