@@ -1,5 +1,144 @@
 local M = {}
 local Log = require "lvim.core.log"
+local uv = vim.uv or vim.loop
+
+local function normalize_dir(path)
+  if type(path) ~= "string" or path == "" then
+    return nil
+  end
+  local clean = path
+  if clean ~= "/" and not clean:match "^%a:[/\\]$" then
+    clean = clean:gsub("[/\\]+$", "")
+  end
+  return clean
+end
+
+local function raw_is_strict_subpath(child, parent)
+  if child == parent then
+    return false
+  end
+  if parent == "/" or parent:match "^%a:[/\\]$" then
+    return child:sub(1, #parent) == parent
+  end
+  return child:sub(1, #parent + 1) == parent .. "/"
+end
+
+local function resolve_pair_realpath(a, b)
+  if not (uv and uv.fs_realpath) then
+    return nil, nil
+  end
+  local ra = normalize_dir(uv.fs_realpath(a))
+  local rb = normalize_dir(uv.fs_realpath(b))
+  if ra and rb then
+    return ra, rb
+  end
+  return nil, nil
+end
+
+local function is_strict_subpath(child, parent)
+  local c = normalize_dir(child)
+  local p = normalize_dir(parent)
+  if not c or not p then
+    return false
+  end
+  if raw_is_strict_subpath(c, p) then
+    return true
+  end
+  local rc, rp = resolve_pair_realpath(c, p)
+  return rc ~= nil and raw_is_strict_subpath(rc, rp)
+end
+
+local function is_same_or_subpath(child, parent)
+  local c = normalize_dir(child)
+  local p = normalize_dir(parent)
+  if not c or not p then
+    return false
+  end
+  if c == p or raw_is_strict_subpath(c, p) then
+    return true
+  end
+  local rc, rp = resolve_pair_realpath(c, p)
+  return rc ~= nil and (rc == rp or raw_is_strict_subpath(rc, rp))
+end
+
+---Resolve the desired explorer root when update_focused_file updates root for `path`.
+---Never widens an explorer root that already contains the focused file (e.g. a 0x
+---workspace directory, submodule, or manually focused subdirectory inside a larger cwd).
+---@param path string
+---@param current_root string
+---@param bufnr? integer
+---@param vim_cwd? string
+---@return string?
+function M.resolve_focused_root(path, current_root, bufnr, vim_cwd)
+  if type(path) ~= "string" or path == "" then
+    return nil
+  end
+  local abs_path = normalize_dir(vim.fn.fnamemodify(path, ":p"))
+  local norm_root = normalize_dir(current_root)
+  if not abs_path or not norm_root then
+    return nil
+  end
+  if is_same_or_subpath(abs_path, norm_root) then
+    return norm_root
+  end
+
+  local terminal = require "lvim.core.terminal"
+  local resolved = nil
+  if type(bufnr) == "number" and vim.api.nvim_buf_is_valid(bufnr) then
+    local buf_path = normalize_dir(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ":p"))
+    if buf_path == abs_path then
+      resolved = normalize_dir(terminal.resolve_project_root(bufnr))
+    end
+  end
+  if not resolved then
+    local file_dir = normalize_dir(vim.fn.fnamemodify(abs_path, ":h"))
+    if file_dir then
+      resolved = normalize_dir(terminal.resolve_project_root_for_dir(file_dir))
+    end
+  end
+  if resolved and is_same_or_subpath(abs_path, resolved) and vim.fn.isdirectory(resolved) == 1 then
+    return resolved
+  end
+
+  local norm_vim_cwd = normalize_dir(vim_cwd or vim.fn.getcwd())
+  if norm_vim_cwd and is_same_or_subpath(abs_path, norm_vim_cwd) then
+    return norm_vim_cwd
+  end
+  return nil
+end
+
+---Resolve the desired explorer root when Neovim's global/tab cwd changes.
+---Preserves a narrower active explorer root when cwd widens to an enclosing ancestor
+---while the current buffer stays inside that subtree (e.g. project.nvim -> repo root).
+---@param new_cwd string
+---@param current_root? string
+---@param bufnr? integer
+---@return string?
+function M.resolve_sync_root(new_cwd, current_root, bufnr)
+  local norm_cwd = normalize_dir(new_cwd)
+  if not norm_cwd then
+    return nil
+  end
+  local norm_root = normalize_dir(current_root)
+  local terminal = require "lvim.core.terminal"
+  local resolved = normalize_dir(terminal.resolve_project_root(bufnr))
+
+  if norm_root and is_strict_subpath(norm_root, norm_cwd) then
+    local ctx_dir = normalize_dir(terminal.resolve_context_dir(bufnr))
+    if
+      (ctx_dir and is_same_or_subpath(ctx_dir, norm_root))
+      or (resolved and is_same_or_subpath(resolved, norm_root))
+    then
+      return norm_root
+    end
+  end
+
+  if resolved and is_strict_subpath(resolved, norm_cwd) and vim.fn.isdirectory(resolved) == 1 then
+    return resolved
+  end
+
+  return norm_cwd
+end
 
 function M.config()
   lvim.builtin.nvimtree = {
@@ -404,16 +543,28 @@ function M.setup()
     return
   end
 
-  -- Implicitly update nvim-tree when project module is active
+  -- Apply project-integration defaults without overriding explicit user settings
   if lvim.builtin.project.active then
-    lvim.builtin.nvimtree.setup.respect_buf_cwd = true
-    lvim.builtin.nvimtree.setup.sync_root_with_cwd = true
-    lvim.builtin.nvimtree.setup.update_focused_file.enable = true
-    lvim.builtin.nvimtree.setup.update_focused_file.update_root = vim.tbl_extend(
-      "force",
-      lvim.builtin.nvimtree.setup.update_focused_file.update_root or {},
-      { enable = true }
-    )
+    local nt_setup = lvim.builtin.nvimtree.setup
+    if nt_setup.respect_buf_cwd == nil then
+      nt_setup.respect_buf_cwd = false
+    end
+    if nt_setup.sync_root_with_cwd == nil then
+      nt_setup.sync_root_with_cwd = true
+    end
+    nt_setup.update_focused_file = nt_setup.update_focused_file or {}
+    if nt_setup.update_focused_file.enable == nil then
+      nt_setup.update_focused_file.enable = true
+    end
+    if type(nt_setup.update_focused_file.update_root) ~= "table" then
+      local prev = nt_setup.update_focused_file.update_root
+      nt_setup.update_focused_file.update_root = {
+        enable = prev == nil and true or prev,
+        ignore_list = {},
+      }
+    elseif nt_setup.update_focused_file.update_root.enable == nil then
+      nt_setup.update_focused_file.update_root.enable = true
+    end
   end
 
   -- Add useful keymaps
@@ -434,6 +585,91 @@ function M.setup()
   end
 
   nvim_tree.setup(setup_opts)
+
+  local ok_root_patch, root_patch_err = pcall(function()
+    local core = require "nvim-tree.core"
+    local actions = require "nvim-tree.actions"
+    local ok_utils, nt_utils = pcall(require, "nvim-tree.utils")
+
+    nvim_tree._lvim_orig = nvim_tree._lvim_orig
+      or {
+        change_root = nvim_tree.change_root,
+      }
+    local orig_change_root = nvim_tree._lvim_orig.change_root
+    if type(orig_change_root) == "function" then
+      nvim_tree.change_root = function(path, bufnr)
+        if type(path) ~= "string" or path == "" or vim.fn.filereadable(path) == 0 then
+          return
+        end
+        local nt_cfg = type(nvim_tree.get_config) == "function" and nvim_tree.get_config() or setup_opts
+        local ignore_list = nt_cfg
+          and nt_cfg.update_focused_file
+          and type(nt_cfg.update_focused_file.update_root) == "table"
+          and nt_cfg.update_focused_file.update_root.ignore_list
+          or {}
+        if type(bufnr) == "number" and vim.api.nvim_buf_is_valid(bufnr) then
+          local ft = vim.bo[bufnr].filetype or ""
+          local str_find = (ok_utils and nt_utils and nt_utils.str_find)
+            or function(haystack, needle)
+              return string.find(haystack, needle, 1, true) ~= nil
+            end
+          for _, value in pairs(ignore_list) do
+            if str_find(path, value) or str_find(ft, value) then
+              return
+            end
+          end
+        end
+
+        local current_root = normalize_dir(core.get_cwd and core.get_cwd() or nil)
+        if not current_root then
+          return
+        end
+        local target_root = M.resolve_focused_root(path, current_root, bufnr)
+        if target_root then
+          if target_root ~= current_root and actions and actions.root and actions.root.change_dir then
+            actions.root.change_dir.fn(target_root)
+          end
+          return
+        end
+        return orig_change_root(path, bufnr)
+      end
+    end
+
+    pcall(vim.api.nvim_clear_autocmds, { group = "NvimTree", event = "DirChanged" })
+    local dir_sync_group = vim.api.nvim_create_augroup("LvimNvimTreeDirSync", { clear = true })
+    local effective_cfg = type(nvim_tree.get_config) == "function" and nvim_tree.get_config() or nil
+    local sync_enabled = effective_cfg and effective_cfg.sync_root_with_cwd
+    if sync_enabled == nil then
+      sync_enabled = setup_opts.sync_root_with_cwd
+    end
+    if sync_enabled then
+      vim.api.nvim_create_autocmd("DirChanged", {
+        group = dir_sync_group,
+        callback = function()
+          local event = vim.v.event or {}
+          if event.scope == "window" or event.changed_window then
+            return
+          end
+          local new_cwd = normalize_dir(event.cwd or (uv and uv.cwd and uv.cwd()) or vim.fn.getcwd())
+          if not new_cwd then
+            return
+          end
+          local current_root = normalize_dir(core.get_cwd and core.get_cwd() or nil)
+          if not current_root then
+            return
+          end
+          local target = M.resolve_sync_root(new_cwd, current_root, vim.api.nvim_get_current_buf())
+          if target and target ~= current_root and type(nvim_tree.change_dir) == "function" then
+            nvim_tree.change_dir(target)
+          end
+        end,
+      })
+    end
+  end)
+
+  if not ok_root_patch then
+    Log:warn("Failed to configure nvim-tree root preservation: " .. tostring(root_patch_err))
+  end
 
   local ok_patch, patch_err = pcall(function()
     local events = require "nvim-tree.events"

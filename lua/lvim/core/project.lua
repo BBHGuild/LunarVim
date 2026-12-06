@@ -59,6 +59,24 @@ function M.setup()
   end
 
   project.setup(lvim.builtin.project)
+
+  local ok_proj, proj = pcall(require, "project_nvim.project")
+  if ok_proj and proj and type(proj.is_file) == "function" then
+    proj._lvim_orig_is_file = proj._lvim_orig_is_file or proj.is_file
+    local orig_is_file = proj._lvim_orig_is_file
+    proj.is_file = function()
+      local bufname = vim.api.nvim_buf_get_name(0)
+      if bufname == "" or vim.fn.isdirectory(bufname) == 1 then
+        return false
+      end
+      local ft = vim.bo.filetype
+      if ft == "lir" or ft == "NvimTree" then
+        return false
+      end
+      return orig_is_file()
+    end
+  end
+
   if lvim.builtin.project.on_config_done then
     lvim.builtin.project.on_config_done(project)
   end

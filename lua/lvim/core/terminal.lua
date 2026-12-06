@@ -367,7 +367,7 @@ M.resolve_context_dir = function(bufnr)
     local bufname = vim.api.nvim_buf_get_name(bufnr)
     if bufname ~= "" and not bufname:match "^%a+://" then
       if vim.fn.isdirectory(bufname) == 1 then
-        return strip_trailing_sep(bufname)
+        return strip_trailing_sep(vim.fn.fnamemodify(bufname, ":p"))
       end
       if vim.bo[bufnr].buftype == "" then
         local dir = vim.fn.fnamemodify(bufname, ":p:h")
@@ -430,11 +430,14 @@ local function resolve_hex_workspace_root(start_dir)
   return nil
 end
 
----Resolve the nearest project, 0x target/incident, or submodule root for the current buffer context
----@param bufnr? integer
+---Resolve the nearest project, 0x target/incident, or submodule root starting from `start_dir`
+---@param start_dir string
 ---@return string
-M.resolve_project_root = function(bufnr)
-  local start_dir = M.resolve_context_dir(bufnr)
+M.resolve_project_root_for_dir = function(start_dir)
+  if type(start_dir) ~= "string" or start_dir == "" then
+    return vim.fn.getcwd()
+  end
+  start_dir = strip_trailing_sep(start_dir)
   local hex_root = resolve_hex_workspace_root(start_dir)
   if hex_root then
     return hex_root
@@ -459,6 +462,13 @@ M.resolve_project_root = function(bufnr)
     return start_dir
   end
   return vim.fn.getcwd()
+end
+
+---Resolve the nearest project, 0x target/incident, or submodule root for the current buffer context
+---@param bufnr? integer
+---@return string
+M.resolve_project_root = function(bufnr)
+  return M.resolve_project_root_for_dir(M.resolve_context_dir(bufnr))
 end
 
 local TERM_ESC = vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true)

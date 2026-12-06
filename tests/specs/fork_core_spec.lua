@@ -2391,4 +2391,220 @@ describe("fork core modules", function()
       assert.is_nil(mappings.k.c["<S-Tab>"])
     end)
   end)
+
+  describe("nvimtree and project root preservation", function()
+    it("preserves explicit user false overrides and keeps scoped 0x roots across change_root and DirChanged", function()
+      local nvimtree = require "lvim.core.nvimtree"
+      local tmp = vim.fn.tempname()
+      local hex_a = tmp .. "/test/Addresses/bsc/2025/0x9F3c1A6B279A18f59B0f862eD264Ab0D4e636287"
+      local hex_b = tmp .. "/test/Addresses/bsc/2025/0x9f20a2Af3C8d7443FAb6C3d33066f19967015769"
+      local other = vim.fn.tempname()
+      vim.fn.mkdir(tmp .. "/.git", "p")
+      vim.fn.mkdir(hex_a .. "/src", "p")
+      vim.fn.mkdir(hex_b .. "/src", "p")
+      vim.fn.mkdir(other, "p")
+      local sol_a = hex_a .. "/src/0x9f44bbd4Efae0a1f8F75d5d67332Bb2e5f4723aE.sol"
+      local meta_a = hex_a .. "/metadata.json"
+      local sol_b = hex_b .. "/src/Other.sol"
+      local readme = tmp .. "/README.md"
+      vim.fn.writefile({ "library SafeMath {}" }, sol_a)
+      vim.fn.writefile({ "{}" }, meta_a)
+      vim.fn.writefile({ "contract Other {}" }, sol_b)
+      vim.fn.writefile({ "# repo" }, readme)
+
+      local orig_cwd = vim.fn.getcwd()
+      local orig_proj_active = lvim.builtin.project.active
+      local orig_nt_cfg = vim.deepcopy(lvim.builtin.nvimtree)
+      local orig_loaded = {
+        ["nvim-tree"] = package.loaded["nvim-tree"],
+        ["nvim-tree.core"] = package.loaded["nvim-tree.core"],
+        ["nvim-tree.actions"] = package.loaded["nvim-tree.actions"],
+        ["nvim-tree.utils"] = package.loaded["nvim-tree.utils"],
+        ["nvim-tree.events"] = package.loaded["nvim-tree.events"],
+        ["nvim-tree.view"] = package.loaded["nvim-tree.view"],
+      }
+
+      local current_root = hex_a
+      local received_opts = nil
+      local change_dir_calls = {}
+      local fake_nt = {
+        setup = function(opts)
+          received_opts = vim.deepcopy(opts)
+        end,
+        get_config = function()
+          return received_opts
+        end,
+        change_root = function(path)
+          current_root = vim.fn.fnamemodify(path, ":p:h")
+        end,
+        change_dir = function(dir)
+          change_dir_calls[#change_dir_calls + 1] = dir
+          current_root = dir
+        end,
+      }
+      package.loaded["nvim-tree"] = fake_nt
+      package.loaded["nvim-tree.core"] = {
+        get_cwd = function()
+          return current_root
+        end,
+      }
+      package.loaded["nvim-tree.actions"] = {
+        root = {
+          change_dir = {
+            fn = function(dir)
+              change_dir_calls[#change_dir_calls + 1] = dir
+              current_root = dir
+            end,
+          },
+        },
+      }
+      package.loaded["nvim-tree.utils"] = {
+        str_find = function(haystack, needle)
+          return string.find(haystack, needle, 1, true) ~= nil
+        end,
+      }
+      package.loaded["nvim-tree.events"] = { Event = { Resize = "Resize" }, subscribe = function() end }
+      package.loaded["nvim-tree.view"] = {
+        View = { winopts = { winfixwidth = true, winfixheight = false }, float = { enable = false } },
+        open = function() end,
+        reposition_window = function() end,
+        resize = function() end,
+        is_visible = function()
+          return false
+        end,
+      }
+
+      local ok, err = pcall(function()
+        lvim.builtin.project.active = true
+        nvimtree.config()
+        lvim.builtin.nvimtree.setup.respect_buf_cwd = false
+        lvim.builtin.nvimtree.setup.update_focused_file.update_root.enable = false
+        nvimtree.setup()
+        -- Idempotent on reload
+        nvimtree.setup()
+
+        assert.is_false(received_opts.respect_buf_cwd)
+        assert.is_true(received_opts.sync_root_with_cwd)
+        assert.is_false(received_opts.update_focused_file.update_root.enable)
+
+        -- Focusing a file inside the active 0x root does not widen root back to repo vim_cwd
+        local buf_a = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(buf_a, sol_a)
+        vim.api.nvim_set_current_buf(buf_a)
+        vim.cmd("cd " .. vim.fn.fnameescape(tmp))
+        change_dir_calls = {}
+        assert.equal(hex_a, nvimtree.resolve_focused_root(sol_a, hex_a, buf_a, tmp))
+        fake_nt.change_root(sol_a, buf_a)
+        assert.equal(hex_a, current_root)
+        assert.equal(0, #change_dir_calls)
+
+        -- Manual subdirectory root under 0x is also preserved for files inside it
+        current_root = hex_a .. "/src"
+        fake_nt.change_root(sol_a, buf_a)
+        assert.equal(hex_a .. "/src", current_root)
+
+        -- Focusing a file in another 0x dir switches directly to that 0x dir (not umbrella repo root)
+        current_root = hex_a
+        local buf_b = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(buf_b, sol_b)
+        fake_nt.change_root(sol_b, buf_b)
+        assert.equal(hex_b, current_root)
+
+        -- Focusing a file at the repo root resolves to repo root
+        local buf_readme = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(buf_readme, readme)
+        fake_nt.change_root(readme, buf_readme)
+        assert.equal(tmp, current_root)
+
+        -- Global DirChanged from 0x dir up to enclosing repo keeps 0x root while buffer is inside 0x
+        current_root = hex_a
+        local buf_meta = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(buf_meta, meta_a)
+        vim.api.nvim_set_current_buf(buf_meta)
+        vim.cmd("cd " .. vim.fn.fnameescape(hex_a))
+        change_dir_calls = {}
+        vim.cmd("cd " .. vim.fn.fnameescape(tmp))
+        assert.equal(hex_a, current_root)
+        assert.equal(0, #change_dir_calls)
+
+        -- Changing cwd to an enclosing repo while focused on a different 0x dir roots at that 0x dir
+        assert.equal(hex_b, nvimtree.resolve_sync_root(tmp, other, buf_b))
+
+        -- Changing cwd to an unrelated directory still syncs explorer root
+        vim.cmd("cd " .. vim.fn.fnameescape(other))
+        assert.equal(other, current_root)
+      end)
+
+      pcall(vim.cmd, "cd " .. vim.fn.fnameescape(orig_cwd))
+      pcall(vim.api.nvim_del_augroup_by_name, "LvimNvimTreeDirSync")
+      pcall(vim.api.nvim_del_augroup_by_name, "LvimNvimTreeBottomResize")
+      lvim.builtin.project.active = orig_proj_active
+      lvim.builtin.nvimtree = orig_nt_cfg
+      for k, v in pairs(orig_loaded) do
+        package.loaded[k] = v
+      end
+      vim.fn.delete(tmp, "rf")
+      vim.fn.delete(other, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("ignores unnamed, directory, lir, and NvimTree buffers in project.nvim is_file", function()
+      local project_mod = require "lvim.core.project"
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+      local file = tmp .. "/note.txt"
+      vim.fn.writefile({ "ok" }, file)
+
+      local orig_project_nvim = package.loaded["project_nvim"]
+      local orig_project_sub = package.loaded["project_nvim.project"]
+      local fake_proj = {
+        is_file = function()
+          return vim.bo.buftype == ""
+        end,
+      }
+      package.loaded["project_nvim"] = { setup = function() end }
+      package.loaded["project_nvim.project"] = fake_proj
+
+      local ok, err = pcall(function()
+        project_mod.setup()
+        -- Idempotent on reload
+        project_mod.setup()
+
+        local empty_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_set_current_buf(empty_buf)
+        assert.is_false(fake_proj.is_file())
+
+        local dir_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(dir_buf, tmp)
+        vim.api.nvim_buf_call(dir_buf, function()
+          assert.is_false(fake_proj.is_file())
+        end)
+
+        local lir_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.api.nvim_buf_set_name(lir_buf, tmp .. "/lir-view")
+        vim.bo[lir_buf].buftype = ""
+        vim.api.nvim_buf_call(lir_buf, function()
+          vim.cmd "noautocmd setlocal filetype=lir"
+          assert.is_false(fake_proj.is_file())
+        end)
+
+        local nt_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.api.nvim_buf_set_name(nt_buf, tmp .. "/NvimTree_1")
+        vim.bo[nt_buf].buftype = ""
+        vim.bo[nt_buf].filetype = "NvimTree"
+        vim.api.nvim_set_current_buf(nt_buf)
+        assert.is_false(fake_proj.is_file())
+
+        local file_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(file_buf, file)
+        vim.api.nvim_set_current_buf(file_buf)
+        assert.is_true(fake_proj.is_file())
+      end)
+
+      package.loaded["project_nvim"] = orig_project_nvim
+      package.loaded["project_nvim.project"] = orig_project_sub
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+  end)
 end)
