@@ -1205,6 +1205,145 @@ describe("fork core modules", function()
       end
     end)
 
+    it("resolves nearest nested foundry.toml/remappings.txt and isolates forge_lsp clients per exact root", function()
+      local forge_lsp = require "lvim.lsp.providers.forge_lsp"
+      local tmp = vim.fn.tempname()
+      local hex_a = tmp .. "/test/2026/06/0x55856d9fda4c5be5193561c7d775e823c3d6e499da44aab9da963daf61c50b0c"
+      local hex_b = tmp .. "/test/Addresses/bsc/2025/0x9F3c1A6B279A18f59B0f862eD264Ab0D4e636287"
+      vim.fn.mkdir(tmp .. "/.git", "p")
+      vim.fn.mkdir(hex_a .. "/test", "p")
+      vim.fn.mkdir(hex_b .. "/src", "p")
+      vim.fn.writefile({ '[profile.default]', 'libs = ["lib"]' }, tmp .. "/foundry.toml")
+      vim.fn.writefile({ '[profile.default]', 'libs = ["../../../../lib"]' }, hex_a .. "/foundry.toml")
+      vim.fn.writefile({ "forge-std/=../../../../../../../lib/forge-std/src/" }, hex_b .. "/remappings.txt")
+      local file_a = hex_a .. "/test/Proof.t.sol"
+      local file_a2 = hex_a .. "/test/Helper.sol"
+      local file_b = hex_b .. "/src/Contract.sol"
+      vim.fn.writefile({ "// a" }, file_a)
+      vim.fn.writefile({ "// a2" }, file_a2)
+      vim.fn.writefile({ "// b" }, file_b)
+
+      local orig_get_client_by_id = vim.lsp.get_client_by_id
+      local orig_get_clients = vim.lsp.get_clients
+      local orig_detach = vim.lsp.buf_detach_client
+      local orig_attach = vim.lsp.buf_attach_client
+
+      local ok, err = pcall(function()
+        -- Own provider keys stay clean for lspconfig tbl_deep_extend
+        assert.is_nil(rawget(forge_lsp, "patch_manager_exact_root"))
+        assert.is_nil(rawget(forge_lsp, "reconcile_buffer_root"))
+
+        -- Nearest config marker wins over umbrella foundry.toml
+        assert.equal(hex_a, forge_lsp.root_dir(file_a))
+        assert.equal(hex_b, forge_lsp.root_dir(file_b))
+
+        local next_id = 100
+        local clients_by_id = {}
+        local buf_clients = {}
+        local started_roots = {}
+        local attached_pairs = {}
+        local detached_pairs = {}
+
+        vim.lsp.get_client_by_id = function(id)
+          return clients_by_id[id]
+        end
+        vim.lsp.get_clients = function(filter)
+          local out = {}
+          for _, c in pairs(clients_by_id) do
+            local name_ok = not filter or not filter.name or c.name == filter.name
+            local buf_ok = not filter or not filter.bufnr or (buf_clients[filter.bufnr] and buf_clients[filter.bufnr][c.id])
+            if name_ok and buf_ok then
+              out[#out + 1] = c
+            end
+          end
+          return out
+        end
+        vim.lsp.buf_attach_client = function(bufnr, id)
+          buf_clients[bufnr] = buf_clients[bufnr] or {}
+          buf_clients[bufnr][id] = true
+          attached_pairs[#attached_pairs + 1] = { bufnr = bufnr, id = id }
+        end
+        vim.lsp.buf_detach_client = function(bufnr, id)
+          if buf_clients[bufnr] then
+            buf_clients[bufnr][id] = nil
+          end
+          detached_pairs[#detached_pairs + 1] = { bufnr = bufnr, id = id }
+        end
+
+        local fake_manager = {
+          _clients = {},
+          make_config = function(root_dir)
+            return { name = "forge_lsp", root_dir = root_dir }
+          end,
+          _attach_and_cache = function(self, bufnr, root, client_id)
+            vim.lsp.buf_attach_client(bufnr, client_id)
+            self._clients[root] = self._clients[root] or {}
+            if not vim.tbl_contains(self._clients[root], client_id) then
+              self._clients[root][#self._clients[root] + 1] = client_id
+            end
+          end,
+          _start_new_client = function(self, bufnr, new_config, root_dir)
+            next_id = next_id + 1
+            local id = next_id
+            clients_by_id[id] = {
+              id = id,
+              name = new_config.name,
+              config = { root_dir = root_dir },
+              workspace_folders = { { name = root_dir, uri = vim.uri_from_fname(root_dir) } },
+            }
+            started_roots[#started_roots + 1] = root_dir
+            self:_attach_and_cache(bufnr, root_dir, id)
+          end,
+          add = function()
+            error "orig add should not be called for non-single-file roots"
+          end,
+          try_add_wrapper = function(self, bufnr, project_root)
+            self:add(project_root, false, bufnr)
+          end,
+        }
+
+        forge_lsp.patch_manager_exact_root(fake_manager)
+        -- Idempotent patch
+        forge_lsp.patch_manager_exact_root(fake_manager)
+
+        local b_root = track_buf(vim.api.nvim_create_buf(true, false))
+        local b_a1 = track_buf(vim.api.nvim_create_buf(true, false))
+        local b_a2 = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_set_name(b_a1, file_a)
+        vim.api.nvim_buf_set_name(b_a2, file_a2)
+        vim.bo[b_a1].filetype = "solidity"
+
+        -- 1. Umbrella repo client exists first -> nested 0x55 root spawns its OWN dedicated client
+        fake_manager:add(tmp, false, b_root)
+        fake_manager:add(hex_a, false, b_a1)
+        assert.same({ tmp, hex_a }, started_roots)
+
+        -- 2. Second file in the same 0x55 dir reuses the existing 0x55 client (no duplicate spawn)
+        fake_manager:add(hex_a, false, b_a2)
+        assert.same({ tmp, hex_a }, started_roots)
+        assert.is_true(buf_clients[b_a2][102])
+
+        -- 3. reconcile_buffer_root detaches a buffer stuck on the parent repo client and moves it to hex_a
+        buf_clients[b_a1] = { [101] = true }
+        detached_pairs = {}
+        local moved = forge_lsp.reconcile_buffer_root(b_a1, fake_manager)
+        assert.is_true(moved)
+        assert.same({ { bufnr = b_a1, id = 101 } }, detached_pairs)
+        assert.is_nil(buf_clients[b_a1][101])
+        assert.is_true(buf_clients[b_a1][102])
+
+        -- Already aligned buffer is a no-op
+        assert.is_false(forge_lsp.reconcile_buffer_root(b_a1, fake_manager))
+      end)
+
+      vim.lsp.get_client_by_id = orig_get_client_by_id
+      vim.lsp.get_clients = orig_get_clients
+      vim.lsp.buf_detach_client = orig_detach
+      vim.lsp.buf_attach_client = orig_attach
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+
     it("scopes pyright root_dir cleanly on large git monorepos without Python root markers", function()
       local pyright = require "lvim.lsp.providers.pyright"
       assert.is_true(pyright.single_file_support)
