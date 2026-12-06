@@ -2607,4 +2607,93 @@ describe("fork core modules", function()
       assert.is_true(ok, tostring(err))
     end)
   end)
+
+  describe("terminal window options on session restore", function()
+    it("hides line numbers and gutter for restored background terminals without clobbering file windows", function()
+      local orig_num = vim.go.number
+      local orig_rnu = vim.go.relativenumber
+      local orig_sc = vim.go.signcolumn
+      local orig_fc = vim.go.foldcolumn
+      local orig_hide = lvim.builtin.terminal.hide_numbers
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+      local f1 = tmp .. "/README.md"
+      local f2 = tmp .. "/TODO.md"
+      vim.fn.writefile({ "# readme" }, f1)
+      vim.fn.writefile({ "# todo" }, f2)
+
+      local ok, err = pcall(function()
+        vim.o.number = true
+        vim.o.relativenumber = true
+        vim.o.signcolumn = "yes"
+        vim.o.foldcolumn = "1"
+        lvim.builtin.terminal.hide_numbers = true
+
+        local win = vim.api.nvim_get_current_win()
+        local b1 = track_buf(vim.fn.bufadd(f1))
+        vim.bo[b1].buflisted = true
+        vim.cmd("silent buffer " .. b1)
+        assert.is_true(vim.wo[win].number)
+        assert.equal("yes", vim.wo[win].signcolumn)
+
+        -- Spawn listed terminal in background via nvim_buf_call (same path as session.restore)
+        local tbuf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_call(tbuf, function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.fn.jobstart({ "sh" }, { term = true, cwd = tmp })
+          else
+            vim.fn.termopen({ "sh" }, { cwd = tmp })
+          end
+        end)
+
+        -- Switching main window to restored terminal hides numbers/gutter
+        vim.cmd("silent buffer " .. tbuf)
+        assert.is_false(vim.wo[win].number)
+        assert.is_false(vim.wo[win].relativenumber)
+        assert.equal("no", vim.wo[win].signcolumn)
+        assert.equal("0", vim.wo[win].foldcolumn)
+        assert.is_false(vim.wo[win].list)
+        assert.is_false(vim.wo[win].wrap)
+
+        -- Switching to a previously unseen file buffer preserves global file window options
+        local b2 = track_buf(vim.fn.bufadd(f2))
+        vim.bo[b2].buflisted = true
+        vim.cmd("silent buffer " .. b2)
+        assert.is_true(vim.wo[win].number)
+        assert.is_true(vim.wo[win].relativenumber)
+        assert.equal("yes", vim.wo[win].signcolumn)
+        assert.equal("1", vim.wo[win].foldcolumn)
+
+        -- Opening the same terminal in a new split also hides numbers while leaving b1 intact
+        vim.cmd "vsplit"
+        local win2 = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(win2, tbuf)
+        assert.is_false(vim.wo[win2].number)
+        assert.equal("no", vim.wo[win2].signcolumn)
+        vim.api.nvim_win_close(win2, true)
+
+        -- Respects hide_numbers = false opt-out
+        lvim.builtin.terminal.hide_numbers = false
+        local tbuf2 = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_call(tbuf2, function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.fn.jobstart({ "sh" }, { term = true, cwd = tmp })
+          else
+            vim.fn.termopen({ "sh" }, { cwd = tmp })
+          end
+        end)
+        vim.cmd("silent buffer " .. b1)
+        vim.cmd("silent buffer " .. tbuf2)
+        assert.is_true(vim.wo[win].number)
+      end)
+
+      lvim.builtin.terminal.hide_numbers = orig_hide
+      vim.o.number = orig_num
+      vim.o.relativenumber = orig_rnu
+      vim.o.signcolumn = orig_sc
+      vim.o.foldcolumn = orig_fc
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+  end)
 end)

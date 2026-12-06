@@ -42,6 +42,63 @@ vim.api.nvim_create_autocmd({ "TermOpen", "TermClose", "BufDelete", "BufWipeout"
   callback = M.invalidate_terminal_cache,
 })
 
+---Apply clean buffer-scoped window-local options (no line numbers or gutter) to a terminal window.
+---Uses `vim.wo[win][0]` (local scope) so switching the same window back to a file buffer preserves
+---its global/file line numbers and signcolumn.
+---@param win? integer
+---@param bufnr? integer
+M.apply_terminal_win_opts = function(win, bufnr)
+  win = (win and win ~= 0) and win or vim.api.nvim_get_current_win()
+  if not vim.api.nvim_win_is_valid(win) then
+    return
+  end
+  bufnr = (bufnr and bufnr ~= 0) and bufnr or vim.api.nvim_win_get_buf(win)
+  if not vim.api.nvim_buf_is_valid(bufnr) or vim.bo[bufnr].buftype ~= "terminal" then
+    return
+  end
+  if vim.api.nvim_win_get_buf(win) ~= bufnr then
+    return
+  end
+  local cfg = lvim and lvim.builtin and lvim.builtin.terminal
+  if cfg and cfg.hide_numbers == false then
+    return
+  end
+
+  local ok = pcall(function()
+    local wo = vim.wo[win][0]
+    wo.number = false
+    wo.relativenumber = false
+    wo.signcolumn = "no"
+    wo.foldcolumn = "0"
+    wo.list = false
+    wo.wrap = false
+  end)
+  if not ok then
+    pcall(vim.api.nvim_win_call, win, function()
+      vim.opt_local.number = false
+      vim.opt_local.relativenumber = false
+      vim.opt_local.signcolumn = "no"
+      vim.opt_local.foldcolumn = "0"
+      vim.opt_local.list = false
+      vim.opt_local.wrap = false
+    end)
+  end
+end
+
+local win_opts_augroup = vim.api.nvim_create_augroup("LvimTerminalWinOpts", { clear = true })
+vim.api.nvim_create_autocmd({ "TermOpen", "BufWinEnter" }, {
+  group = win_opts_augroup,
+  callback = function(args)
+    local buf = args.buf
+    if not buf or not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "terminal" then
+      return
+    end
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      M.apply_terminal_win_opts(win, buf)
+    end
+  end,
+})
+
 M.config = function()
   lvim.builtin["terminal"] = {
     active = true,

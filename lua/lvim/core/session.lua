@@ -926,6 +926,9 @@ function M.restore(dir, call_opts)
     if active_buf and vim.api.nvim_buf_is_valid(active_buf) then
       pcall(vim.cmd, "silent buffer " .. active_buf)
       main_win = vim.api.nvim_get_current_win()
+      if vim.bo[active_buf].buftype == "terminal" then
+        require("lvim.core.terminal").apply_terminal_win_opts(main_win, active_buf)
+      end
       if active_cursor then
         apply_cursor(main_win, active_buf, active_cursor)
       end
