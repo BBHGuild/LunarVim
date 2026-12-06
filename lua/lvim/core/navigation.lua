@@ -497,15 +497,24 @@ end
 
 ---Cycle to next/previous buffer via bufferline with native fallback
 ---@param direction "next"|"prev"
+---@return boolean switched
 M.cycle_buffer = function(direction)
+  if focus_existing_telescope_prompt() then
+    return false
+  end
+
+  M.focus_main_window()
+
   if direction == "prev" then
-    if not pcall(vim.cmd, "BufferLineCyclePrev") then
-      vim.cmd "bprevious"
+    if vim.fn.exists ":BufferLineCyclePrev" == 2 and pcall(vim.cmd, "BufferLineCyclePrev") then
+      return true
     end
+    return pcall(vim.cmd, "bprevious")
   else
-    if not pcall(vim.cmd, "BufferLineCycleNext") then
-      vim.cmd "bnext"
+    if vim.fn.exists ":BufferLineCycleNext" == 2 and pcall(vim.cmd, "BufferLineCycleNext") then
+      return true
     end
+    return pcall(vim.cmd, "bnext")
   end
 end
 

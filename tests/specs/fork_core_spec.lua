@@ -655,7 +655,7 @@ describe("fork core modules", function()
         assert.equal(b3, vim.api.nvim_get_current_buf())
         pcall(vim.api.nvim_win_close, tree_win, true)
 
-        -- 2. <C-S-Tab> opens MRU-ordered Telescope picker hovering entry #2 (b2) and stays open until Enter/Esc
+        -- 2. open_buffer_picker (<leader>bf) opens MRU-ordered Telescope picker hovering entry #2 (b2) and stays open until Enter/Esc
         local function wait_picker_ready()
           vim.api.nvim_feedkeys("", "nx", false)
           local ready = vim.wait(1000, function()
@@ -708,6 +708,92 @@ describe("fork core modules", function()
         pcall(actions.close, vim.api.nvim_get_current_buf())
       end
       vim.api.nvim_feedkeys("", "nx", false)
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("cycles through all open buffers on <C-S-Tab> across modes and auxiliary windows", function()
+      keymappings.load_defaults()
+      for _, mode in ipairs { "n", "i", "t", "x" } do
+        local found = nil
+        for _, map in ipairs(vim.api.nvim_get_keymap(mode)) do
+          if map.lhs == "<C-S-Tab>" then
+            found = map
+            break
+          end
+        end
+        assert.is_not_nil(found, "Expected <C-S-Tab> mapping in mode " .. mode)
+        assert.equal("Next buffer", found.desc)
+      end
+
+      -- Keep listed buffers clean and deterministic for this test
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+          vim.bo[buf].buflisted = false
+        end
+      end
+
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+      local b1 = track_buf(vim.api.nvim_create_buf(true, false))
+      local b2 = track_buf(vim.api.nvim_create_buf(true, false))
+      local b3 = track_buf(vim.api.nvim_create_buf(true, false))
+      vim.api.nvim_buf_set_name(b1, tmp .. "/one.lua")
+      vim.api.nvim_buf_set_name(b2, tmp .. "/two.lua")
+      vim.api.nvim_buf_set_name(b3, tmp .. "/three.lua")
+
+      local had_user_cmd = vim.fn.exists ":BufferLineCycleNext" == 2
+      local cycle_cmd_calls = 0
+
+      local ok, err = pcall(function()
+        -- Remove BufferLineCycleNext temporarily if present so :bnext fallback is exercised
+        if had_user_cmd then
+          pcall(vim.api.nvim_del_user_command, "BufferLineCycleNext")
+        end
+
+        vim.api.nvim_set_current_buf(b1)
+        keymappings.get_defaults().normal_mode["<C-S-Tab>"]()
+        assert.equal(b2, vim.api.nvim_get_current_buf())
+        keymappings.get_defaults().normal_mode["<C-S-Tab>"]()
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+        keymappings.get_defaults().normal_mode["<C-S-Tab>"]()
+        assert.equal(b1, vim.api.nvim_get_current_buf())
+
+        -- Invoking from an auxiliary NvimTree split moves focus to main window and cycles it
+        local main_win = vim.api.nvim_get_current_win()
+        local tree_buf = track_buf(vim.api.nvim_create_buf(false, true))
+        vim.bo[tree_buf].filetype = "NvimTree"
+        vim.cmd "vsplit"
+        local tree_win = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(tree_win, tree_buf)
+        assert.is_true(navigation.cycle_buffer "next")
+        assert.equal(main_win, vim.api.nvim_get_current_win())
+        assert.equal(b2, vim.api.nvim_get_current_buf())
+        assert.equal(tree_buf, vim.api.nvim_win_get_buf(tree_win))
+        pcall(vim.api.nvim_win_close, tree_win, true)
+
+        -- Uses BufferLineCycleNext when available
+        vim.api.nvim_create_user_command("BufferLineCycleNext", function()
+          cycle_cmd_calls = cycle_cmd_calls + 1
+          vim.cmd "bnext"
+        end, {})
+        assert.is_true(navigation.cycle_buffer "next")
+        assert.equal(1, cycle_cmd_calls)
+        assert.equal(b3, vim.api.nvim_get_current_buf())
+
+        -- Returns false cleanly instead of raising E85 when no listed buffers remain
+        pcall(vim.api.nvim_del_user_command, "BufferLineCycleNext")
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do
+          if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+            vim.bo[b].buflisted = false
+          end
+        end
+        assert.is_false(navigation.cycle_buffer "next")
+      end)
+
+      if not had_user_cmd then
+        pcall(vim.api.nvim_del_user_command, "BufferLineCycleNext")
+      end
+      vim.fn.delete(tmp, "rf")
       assert.is_true(ok, tostring(err))
     end)
 

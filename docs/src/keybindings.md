@@ -37,7 +37,7 @@ These shortcuts work consistently across Normal, Insert, Visual, and Terminal mo
 | Key | Mode | Description |
 | :--- | :--- | :--- |
 | `<C-Tab>` | Normal / Insert / Visual / Term | Instantly toggle between the two most recently used buffers |
-| `<C-S-Tab>` | Normal / Insert / Visual / Term | Open Telescope buffer picker ordered by most recent usage (MRU) |
+| `<C-S-Tab>` | Normal / Insert / Visual / Term | Cycle to next open buffer (`BufferLineCycleNext`) |
 | `<C-e>` | Normal / Insert / Visual / Term | Toggle file explorer (`NvimTree`) |
 | `<C-p>` | Normal / Insert / Visual / Term | Find files in project |
 | `<M-f>` | Normal / Insert / Visual / Term | Search recent files (`oldfiles`) |
@@ -58,7 +58,7 @@ These shortcuts work consistently across Normal, Insert, Visual, and Terminal mo
 | `]b` / `[b` | Normal | Jump to next / previous buffer (`:bnext` / `:bprevious`) |
 | `<M-H>` / `<M-L>` | Normal / Insert / Visual / Term | Move (reorder) current buffer left / right (`BufferLineMovePrev` / `BufferLineMoveNext`) |
 | `<C-Tab>` | Normal / Insert / Visual / Term | Instantly switch between the two most recently used buffers |
-| `<C-S-Tab>` | Normal / Insert / Visual / Term | Open Telescope buffer picker sorted by most recent usage (MRU) |
+| `<C-S-Tab>` | Normal / Insert / Visual / Term | Cycle to next open buffer (`BufferLineCycleNext` / `:bnext`) |
 | `<leader>b` | Normal | Open Buffers menu in Which-Key (`j` pick, `f` find, `b`/`n` prev/next, `c` close, `e` pick close, `h`/`l` close left/right, `D`/`L` sort) |
 | `<leader>br` | Normal | Rename current terminal buffer tab (`:TerminalRename`) |
 
@@ -86,7 +86,7 @@ Window navigation avoids `<C-j>`, `<C-k>`, and `<C-l>` in Normal mode so it stay
 | `<leader>f` / `<C-p>` | Normal (`<C-p>` cross-mode) | Find files in project root |
 | `<leader>sf` | Normal | Find files (`Telescope find_files`) |
 | `<leader>st` / `<C-s>` | Normal (`<C-s>` cross-mode) | Live grep text in project |
-| `<leader>bf` / `<C-S-Tab>` | Normal (`<C-S-Tab>` cross-mode) | Search open buffers (MRU order) |
+| `<leader>bf` | Normal | Search open buffers (MRU order) |
 | `<leader>sr` / `<M-f>` | Normal (`<M-f>` cross-mode) | Search recent files (`oldfiles`) |
 | `<leader>sb` | Normal | Checkout git branches (`Telescope git_branches`) |
 | `<leader>sk` | Normal | Search keymaps |
