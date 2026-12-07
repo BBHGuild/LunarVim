@@ -142,6 +142,50 @@ describe("xy-zed colorscheme", function()
       assert.is_true(vim.tbl_isempty(get_hl "CmpItemKindDefaultc"))
       assert.are_not.equal(get_hl("CursorLine").bg, get_hl("LspReferenceText").bg)
       assert.are_not.equal(get_hl("TermCursor").bg, get_hl("TermCursorNC").bg)
+
+      -- Semantic NvimTree Git & Modified highlight groups (legacy, Icon, File*HL, Folder*HL)
+      local nt_expected = {
+        New = { fg = hex_to_int(c.gitsigns_add) },
+        Staged = { fg = hex_to_int(c.gitsigns_add), bold = true },
+        Dirty = { fg = hex_to_int(c.gitsigns_change) },
+        Deleted = { fg = hex_to_int(c.gitsigns_delete) },
+        Renamed = { fg = hex_to_int(c.cyan) },
+        Merge = { fg = hex_to_int(c.gitsigns_delete), bold = true },
+        Ignored = { fg = hex_to_int(c.fg_gutter), italic = true },
+      }
+      for name, exp in pairs(nt_expected) do
+        for _, suffix in ipairs { "", "Icon" } do
+          local hl_def = get_hl("NvimTreeGit" .. name .. suffix)
+          assert.equal(exp.fg, hl_def.fg, "NvimTreeGit" .. name .. suffix)
+          assert.equal(exp.bold, hl_def.bold, "NvimTreeGit" .. name .. suffix .. " bold")
+          assert.equal(exp.italic, hl_def.italic, "NvimTreeGit" .. name .. suffix .. " italic")
+        end
+        for _, kind in ipairs { "File", "Folder" } do
+          local gname = "NvimTreeGit" .. kind .. name .. "HL"
+          local hl_def = get_hl(gname)
+          assert.equal(exp.fg, hl_def.fg, gname)
+          assert.equal(exp.bold, hl_def.bold, gname .. " bold")
+          assert.equal(exp.italic, hl_def.italic, gname .. " italic")
+        end
+      end
+      for _, mod_group in ipairs {
+        "NvimTreeModifiedFile",
+        "NvimTreeModifiedIcon",
+        "NvimTreeModifiedFileHL",
+        "NvimTreeModifiedFolderHL",
+      } do
+        assert.equal(hex_to_int(c.gitsigns_change), get_hl(mod_group).fg, mod_group)
+      end
+      local special_hl = get_hl "NvimTreeSpecialFile"
+      assert.equal(hex_to_int(c.fg), special_hl.fg)
+      assert.is_true(special_hl.bold)
+
+      local ok_nt_app, nt_appearance = pcall(require, "nvim-tree.appearance")
+      if ok_nt_app and type(nt_appearance.setup) == "function" then
+        nt_appearance.setup()
+        assert.equal(hex_to_int(c.gitsigns_add), get_hl("NvimTreeGitNewIcon").fg)
+        assert.equal(hex_to_int(c.gitsigns_delete), get_hl("NvimTreeGitDeletedIcon").fg)
+      end
     end
   end)
 

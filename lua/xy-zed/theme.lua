@@ -349,21 +349,35 @@ theme.set_highlights = function(variant)
   hl(0, "NvimTreeVertSplit", { fg = c.bg_dark, bg = c.bg_dark })
   hl(0, "NvimTreeWinSeparator", { fg = c.border, bg = c.bg_dark })
   hl(0, "NvimTreeFolderName", { fg = c.fg })
-  hl(0, "NvimTreeOpenedFolderName", { fg = c.accent, bold = true })
+  hl(0, "NvimTreeOpenedFolderName", { fg = c.fg, bold = true })
   hl(0, "NvimTreeEmptyFolderName", { link = "Comment" })
   hl(0, "NvimTreeOpenedFile", { bg = c.bg_highlight })
-  hl(0, "NvimTreeModifiedFile", { fg = c.accent })
-  hl(0, "NvimTreeGitIgnored", { link = "Comment" })
+  hl(0, "NvimTreeOpenedHL", { bg = c.bg_highlight })
+  hl(0, "NvimTreeModifiedFile", { fg = c.gitsigns_change })
+  hl(0, "NvimTreeModifiedIcon", { fg = c.gitsigns_change })
+  hl(0, "NvimTreeModifiedFileHL", { fg = c.gitsigns_change })
+  hl(0, "NvimTreeModifiedFolderHL", { fg = c.gitsigns_change })
   hl(0, "NvimTreeImageFile", { fg = c.fg_dark })
-  hl(0, "NvimTreeSpecialFile", { fg = c.purple, bold = true })
+  hl(0, "NvimTreeSpecialFile", { fg = c.fg, bold = true })
   hl(0, "NvimTreeEndOfBuffer", { fg = c.bg_dark })
   hl(0, "NvimTreeCursorLine", { link = "CursorLine" })
-  hl(0, "NvimTreeGitStaged", { fg = c.gitsigns_add })
-  hl(0, "NvimTreeGitNew", { fg = c.gitsigns_add })
-  hl(0, "NvimTreeGitRenamed", { fg = c.gitsigns_add })
-  hl(0, "NvimTreeGitDeleted", { fg = c.gitsigns_delete })
-  hl(0, "NvimTreeGitMerge", { fg = c.gitsigns_change })
-  hl(0, "NvimTreeGitDirty", { fg = c.gitsigns_change })
+
+  local nt_git = {
+    New = { fg = c.gitsigns_add },
+    Staged = { fg = c.gitsigns_add, bold = true },
+    Dirty = { fg = c.gitsigns_change },
+    Deleted = { fg = c.gitsigns_delete },
+    Renamed = { fg = c.cyan },
+    Merge = { fg = c.gitsigns_delete, bold = true },
+    Ignored = { fg = c.fg_gutter, italic = true },
+  }
+  for name, spec in pairs(nt_git) do
+    hl(0, "NvimTreeGit" .. name, spec)
+    hl(0, "NvimTreeGit" .. name .. "Icon", spec)
+    hl(0, "NvimTreeGitFile" .. name .. "HL", spec)
+    hl(0, "NvimTreeGitFolder" .. name .. "HL", spec)
+  end
+
   hl(0, "NvimTreeSymlink", { fg = c.cyan })
   hl(0, "NvimTreeRootFolder", { fg = c.accent, bold = true })
   hl(0, "NvimTreeExecFile", { fg = c.green, italic = true })
