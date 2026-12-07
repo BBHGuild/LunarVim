@@ -99,6 +99,309 @@ vim.api.nvim_create_autocmd({ "TermOpen", "BufWinEnter" }, {
   end,
 })
 
+local nvim_focused = true
+local osc99_pending = {}
+local last_notify_ns = {}
+local MAX_OSC99_PENDING_IDS = 16
+local VALID_URGENCIES = { low = true, normal = true, critical = true }
+local OSC99_URGENCIES = { ["0"] = "low", ["1"] = "normal", ["2"] = "critical" }
+local OSC99_IGNORED_TYPES = { ["?"] = true, alive = true, close = true, icon = true, buttons = true }
+
+local function clear_notify_state(bufnr)
+  if bufnr == nil then
+    return
+  end
+  osc99_pending[bufnr] = nil
+  last_notify_ns[bufnr] = nil
+end
+
+local function table_key_count(tbl)
+  local n = 0
+  for _ in pairs(tbl) do
+    n = n + 1
+  end
+  return n
+end
+
+local function trim_or_nil(str)
+  if type(str) ~= "string" or vim.trim(str) == "" then
+    return nil
+  end
+  return str
+end
+
+local function parse_osc99(rest, bufnr)
+  local meta, payload = rest:match "^([^;]*);(.*)$"
+  if meta == nil then
+    return nil
+  end
+
+  local kv = {}
+  for part in meta:gmatch "[^:]+" do
+    local k, v = part:match "^([^=]+)=(.*)$"
+    if k then
+      kv[k] = v
+    end
+  end
+
+  local ptype = kv.p or "title"
+  if OSC99_IGNORED_TYPES[ptype] or kv.a == "close" then
+    return nil
+  end
+
+  local id = kv.i or ""
+  local done = kv.d ~= "0"
+  if kv.e == "1" and payload ~= "" and vim.base64 and vim.base64.decode then
+    local ok_dec, decoded = pcall(vim.base64.decode, payload)
+    if ok_dec and type(decoded) == "string" then
+      payload = decoded
+    end
+  end
+
+  local buf_key = bufnr or 0
+  local pending = osc99_pending[buf_key]
+  if not pending then
+    pending = {}
+    osc99_pending[buf_key] = pending
+  end
+
+  local entry = pending[id]
+  if not entry then
+    if table_key_count(pending) >= MAX_OSC99_PENDING_IDS then
+      pending = {}
+      osc99_pending[buf_key] = pending
+    end
+    entry = {}
+  end
+
+  if ptype == "title" then
+    entry.title = (entry.title or "") .. payload
+  elseif ptype == "body" then
+    entry.body = (entry.body or "") .. payload
+  end
+  if OSC99_URGENCIES[kv.u] then
+    entry.urgency = OSC99_URGENCIES[kv.u]
+  end
+
+  if not done then
+    pending[id] = entry
+    return nil
+  end
+
+  pending[id] = nil
+  if next(pending) == nil then
+    osc99_pending[buf_key] = nil
+  end
+
+  local title = trim_or_nil(entry.title)
+  local body = trim_or_nil(entry.body)
+  if not title and not body then
+    return nil
+  end
+  return {
+    title = title,
+    body = body,
+    urgency = entry.urgency,
+    protocol = "osc99",
+  }
+end
+
+---Parse an OSC 9, OSC 777, or OSC 99 desktop notification sequence emitted by a terminal child.
+---@param seq string
+---@param bufnr? integer
+---@return { title?: string, body?: string, urgency?: string, protocol: string }?
+M.parse_terminal_notification = function(seq, bufnr)
+  if type(seq) ~= "string" or seq == "" then
+    return nil
+  end
+
+  local clean = seq:gsub("\007$", ""):gsub("\027\\$", "")
+  if clean:sub(1, 2) ~= "\027]" then
+    return nil
+  end
+  local body_seq = clean:sub(3)
+
+  local osc9_rest = body_seq:match "^9;(.*)$"
+  if osc9_rest ~= nil then
+    if
+      osc9_rest == "4"
+      or osc9_rest:match "^4[;:]"
+      or osc9_rest:match "^9;"
+      or osc9_rest == "5"
+      or osc9_rest:match "^[135];"
+      or osc9_rest:match "^1[012];"
+    then
+      return nil
+    end
+    if vim.trim(osc9_rest) == "" then
+      return nil
+    end
+    return { title = nil, body = osc9_rest, protocol = "osc9" }
+  end
+
+  local osc777_rest = body_seq:match "^777;(.*)$"
+  if osc777_rest ~= nil then
+    local title, body = osc777_rest:match "^notify;([^;]*);(.*)$"
+    if title == nil then
+      title = osc777_rest:match "^notify;(.+)$"
+      body = ""
+    end
+    if title == nil then
+      return nil
+    end
+    local clean_title = trim_or_nil(title)
+    local clean_body = trim_or_nil(body)
+    if not clean_title and not clean_body then
+      return nil
+    end
+    return { title = clean_title, body = clean_body, protocol = "osc777" }
+  end
+
+  local osc99_rest = body_seq:match "^99;(.*)$"
+  if osc99_rest ~= nil then
+    return parse_osc99(osc99_rest, bufnr)
+  end
+
+  return nil
+end
+
+---Handle a terminal TermRequest sequence and dispatch a desktop notification when appropriate.
+---@param bufnr integer
+---@param seq string
+---@param overrides? { focused?: boolean, now_ns?: integer, dispatcher?: function }
+---@return boolean dispatched
+---@return string|string[] reason_or_cmd
+M.handle_terminal_request = function(bufnr, seq, overrides)
+  local cfg = lvim and lvim.builtin and lvim.builtin.terminal
+  local opts = (cfg and cfg.desktop_notifications) or {}
+  if opts.enabled == false then
+    return false, "disabled"
+  end
+
+  if opts.debug and type(seq) == "string" and seq ~= "" then
+    Log:info(string.format("TermRequest buf=%s seq=%q", tostring(bufnr), seq))
+  end
+
+  if type(bufnr) ~= "number" or not vim.api.nvim_buf_is_valid(bufnr) or vim.bo[bufnr].buftype ~= "terminal" then
+    return false, "not_terminal"
+  end
+
+  local parsed = M.parse_terminal_notification(seq, bufnr)
+  if not parsed then
+    return false, "ignored"
+  end
+
+  local focused = (overrides and overrides.focused ~= nil) and overrides.focused or nvim_focused
+  if not opts.when_focused and focused and vim.api.nvim_get_current_buf() == bufnr then
+    return false, "focused"
+  end
+
+  local cooldown_ms = type(opts.cooldown_ms) == "number" and opts.cooldown_ms or 5000
+  local hrtime = (uv and uv.hrtime) or (vim.loop and vim.loop.hrtime)
+  local now_ns = (overrides and overrides.now_ns) or (hrtime and hrtime()) or 0
+  if cooldown_ms > 0 and last_notify_ns[bufnr] and (now_ns - last_notify_ns[bufnr]) < cooldown_ms * 1e6 then
+    return false, "cooldown"
+  end
+
+  local ok_lbl, label = pcall(M.get_terminal_label, bufnr)
+  if not ok_lbl or type(label) ~= "string" or label == "" then
+    label = nil
+  end
+  local app_name = (type(opts.app_name) == "string" and opts.app_name ~= "") and opts.app_name or "LunarVim"
+
+  local summary, body
+  if parsed.title and parsed.body then
+    summary = label and (label .. " · " .. parsed.title) or parsed.title
+    body = parsed.body
+  elseif parsed.body then
+    summary = label or app_name
+    body = parsed.body
+  else
+    summary = label and (label .. " · " .. parsed.title) or parsed.title
+    body = nil
+  end
+
+  local urgency = VALID_URGENCIES[parsed.urgency] and parsed.urgency
+    or (VALID_URGENCIES[opts.urgency] and opts.urgency)
+    or "normal"
+
+  local cmd = {
+    "notify-send",
+    "-a",
+    app_name,
+    "-u",
+    urgency,
+    "-h",
+    "string:x-canonical-private-synchronous:lvim-term-" .. tostring(bufnr),
+  }
+  if type(opts.timeout_ms) == "number" and opts.timeout_ms > 0 then
+    cmd[#cmd + 1] = "-t"
+    cmd[#cmd + 1] = tostring(math.floor(opts.timeout_ms))
+  end
+  cmd[#cmd + 1] = "--"
+  cmd[#cmd + 1] = summary
+  if body and body ~= "" then
+    cmd[#cmd + 1] = body
+  end
+
+  local dispatcher = (overrides and overrides.dispatcher) or opts.dispatcher
+  if type(dispatcher) == "function" then
+    last_notify_ns[bufnr] = now_ns
+    pcall(dispatcher, cmd, {
+      bufnr = bufnr,
+      summary = summary,
+      body = body,
+      urgency = urgency,
+      protocol = parsed.protocol,
+    })
+    return true, cmd
+  end
+
+  if vim.fn.executable "notify-send" ~= 1 then
+    return false, "no_notifier"
+  end
+  if not vim.env.DISPLAY and not vim.env.WAYLAND_DISPLAY and not vim.env.DBUS_SESSION_BUS_ADDRESS then
+    return false, "no_display"
+  end
+
+  last_notify_ns[bufnr] = now_ns
+  if vim.system then
+    pcall(vim.system, cmd, { detach = true })
+  else
+    pcall(vim.fn.jobstart, cmd, { detach = true })
+  end
+  return true, cmd
+end
+
+local notify_augroup = vim.api.nvim_create_augroup("LvimTerminalDesktopNotify", { clear = true })
+vim.api.nvim_create_autocmd("FocusGained", {
+  group = notify_augroup,
+  callback = function()
+    nvim_focused = true
+  end,
+})
+vim.api.nvim_create_autocmd("FocusLost", {
+  group = notify_augroup,
+  callback = function()
+    nvim_focused = false
+  end,
+})
+vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout", "TermClose" }, {
+  group = notify_augroup,
+  callback = function(args)
+    clear_notify_state(args.buf)
+  end,
+})
+if vim.fn.exists "##TermRequest" == 1 then
+  vim.api.nvim_create_autocmd("TermRequest", {
+    group = notify_augroup,
+    callback = function(args)
+      local seq = (args.data and args.data.sequence) or vim.v.termrequest
+      M.handle_terminal_request(args.buf, seq)
+    end,
+  })
+end
+
 M.config = function()
   lvim.builtin["terminal"] = {
     active = true,
@@ -136,6 +439,15 @@ M.config = function()
     },
     winbar = {
       enabled = false,
+    },
+    desktop_notifications = {
+      enabled = true,
+      cooldown_ms = 5000,
+      when_focused = false,
+      app_name = "LunarVim",
+      urgency = "normal",
+      timeout_ms = nil,
+      debug = false,
     },
     -- Add executables on the config.lua
     -- { cmd, keymap, description, direction, size }

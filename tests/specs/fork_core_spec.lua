@@ -2921,4 +2921,220 @@ describe("fork core modules", function()
       assert.is_true(ok, tostring(err))
     end)
   end)
+
+  describe("terminal desktop notifications", function()
+    it("parses OSC 9, OSC 777, and OSC 99 payloads while ignoring non-notification sequences", function()
+      -- OSC 9: plain, BEL/ST-terminated, and numeric text vs ignored ConEmu subcommands
+      assert.same({ body = "hello", protocol = "osc9" }, terminal.parse_terminal_notification "\027]9;hello")
+      assert.same({ body = "bel msg", protocol = "osc9" }, terminal.parse_terminal_notification "\027]9;bel msg\007")
+      assert.same({ body = "st msg", protocol = "osc9" }, terminal.parse_terminal_notification "\027]9;st msg\027\\")
+      assert.same(
+        { body = "3 tasks done", protocol = "osc9" },
+        terminal.parse_terminal_notification "\027]9;3 tasks done"
+      )
+
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;4;1;50")
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;4;0")
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;9;/tmp/dir")
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;1;100")
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;5")
+      assert.is_nil(terminal.parse_terminal_notification "\027]9;   ")
+
+      -- OSC 777: title + body (preserving semicolons in body), title-only, and ignored subcommands
+      assert.same(
+        { title = "Title", body = "Body;with;semis", protocol = "osc777" },
+        terminal.parse_terminal_notification "\027]777;notify;Title;Body;with;semis"
+      )
+      assert.same({ title = "OnlyTitle", protocol = "osc777" }, terminal.parse_terminal_notification "\027]777;notify;OnlyTitle")
+      assert.is_nil(terminal.parse_terminal_notification "\027]777;tab;foo")
+      assert.is_nil(terminal.parse_terminal_notification "\027]777;notify;;  ")
+
+      -- OSC 99: single-chunk, multi-chunk assembly, base64 decoding, urgency, and ignored probes
+      local buf = 9001
+      assert.same(
+        { title = "Quick", protocol = "osc99" },
+        terminal.parse_terminal_notification("\027]99;;Quick", buf)
+      )
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;i=id1:d=0:u=2;Agy ", buf))
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;i=id1:d=0;Finished", buf))
+      local b64_body = vim.base64.encode "All tests passed"
+      assert.same(
+        { title = "Agy Finished", body = "All tests passed", urgency = "critical", protocol = "osc99" },
+        terminal.parse_terminal_notification("\027]99;i=id1:d=1:p=body:e=1;" .. b64_body, buf)
+      )
+
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;p=?;", buf))
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;i=id2:p=alive;", buf))
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;i=id2:p=close;", buf))
+      assert.is_nil(terminal.parse_terminal_notification("\027]99;i=id2:a=close;", buf))
+      assert.is_nil(terminal.parse_terminal_notification "\027]0;window title")
+    end)
+
+    it("enforces focus, cooldown, cmd flags, config toggles, and clears OSC 99 state on wipeout", function()
+      local orig_cfg = vim.deepcopy(lvim.builtin.terminal.desktop_notifications)
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+
+      local ok, err = pcall(function()
+        lvim.builtin.terminal.desktop_notifications = {
+          enabled = true,
+          cooldown_ms = 5000,
+          when_focused = false,
+          app_name = "LunarVim",
+          urgency = "normal",
+          timeout_ms = 4000,
+          debug = false,
+        }
+
+        local other_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_call(term_buf, function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.fn.jobstart({ "sh" }, { term = true, cwd = tmp })
+          else
+            vim.fn.termopen({ "sh" }, { cwd = tmp })
+          end
+        end)
+        vim.b[term_buf].term_custom_name = "agy-main"
+        terminal.invalidate_terminal_cache()
+
+        local sent = {}
+        local function dispatcher(cmd, info)
+          sent[#sent + 1] = { cmd = cmd, info = info }
+        end
+
+        -- 1. Suppresses when Neovim is focused AND terminal buffer is currently active
+        vim.api.nvim_set_current_buf(term_buf)
+        local ok1, reason1 = terminal.handle_terminal_request(term_buf, "\027]9;-flag", {
+          focused = true,
+          now_ns = 10 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_false(ok1)
+        assert.equal("focused", reason1)
+        assert.equal(0, #sent)
+
+        -- 2. Dispatches when viewing another buffer, preserving `--` before `-flag` and sync hint
+        vim.api.nvim_set_current_buf(other_buf)
+        local ok2, cmd2 = terminal.handle_terminal_request(term_buf, "\027]9;-flag", {
+          focused = true,
+          now_ns = 10 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_true(ok2)
+        assert.same({
+          "notify-send",
+          "-a",
+          "LunarVim",
+          "-u",
+          "normal",
+          "-h",
+          "string:x-canonical-private-synchronous:lvim-term-" .. tostring(term_buf),
+          "-t",
+          "4000",
+          "--",
+          "agy-main",
+          "-flag",
+        }, cmd2)
+
+        -- 3. Cooldown suppresses rapid repeat within 5000ms
+        local ok3, reason3 = terminal.handle_terminal_request(term_buf, "\027]9;second", {
+          focused = false,
+          now_ns = 12 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_false(ok3)
+        assert.equal("cooldown", reason3)
+
+        -- 4. Sends after cooldown elapses, even if current buf is term_buf when Neovim lost OS focus
+        vim.api.nvim_set_current_buf(term_buf)
+        local ok4 = terminal.handle_terminal_request(term_buf, "\027]777;notify;Done;Turn complete", {
+          focused = false,
+          now_ns = 16 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_true(ok4)
+        assert.equal("agy-main · Done", sent[#sent].info.summary)
+        assert.equal("Turn complete", sent[#sent].info.body)
+
+        -- 5. Sends while focused when when_focused = true
+        lvim.builtin.terminal.desktop_notifications.when_focused = true
+        local ok5 = terminal.handle_terminal_request(term_buf, "\027]9;focused alert", {
+          focused = true,
+          now_ns = 25 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_true(ok5)
+
+        -- 6. Disabled config skips dispatch
+        lvim.builtin.terminal.desktop_notifications.enabled = false
+        local ok6, reason6 = terminal.handle_terminal_request(term_buf, "\027]9;ignored", {
+          focused = false,
+          now_ns = 35 * 1e9,
+          dispatcher = dispatcher,
+        })
+        assert.is_false(ok6)
+        assert.equal("disabled", reason6)
+
+        -- 7. BufWipeout clears buffered partial OSC 99 chunks
+        assert.is_nil(terminal.parse_terminal_notification("\027]99;i=orphan:d=0;stale ", term_buf))
+        pcall(vim.api.nvim_buf_delete, term_buf, { force = true })
+        assert.same(
+          { title = "fresh", protocol = "osc99" },
+          terminal.parse_terminal_notification("\027]99;i=orphan:d=1;fresh", term_buf)
+        )
+      end)
+
+      lvim.builtin.terminal.desktop_notifications = orig_cfg
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("forwards live TermRequest events from background terminal buffers", function()
+      if vim.fn.exists "##TermRequest" ~= 1 then
+        return
+      end
+
+      local orig_cfg = vim.deepcopy(lvim.builtin.terminal.desktop_notifications)
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+
+      local ok, err = pcall(function()
+        local captured = {}
+        lvim.builtin.terminal.desktop_notifications = {
+          enabled = true,
+          cooldown_ms = 0,
+          when_focused = false,
+          app_name = "LunarVim",
+          urgency = "normal",
+          dispatcher = function(cmd, info)
+            captured[#captured + 1] = { cmd = cmd, info = info }
+          end,
+        }
+
+        local main_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_set_current_buf(main_buf)
+
+        local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.b[term_buf].term_custom_name = "agy-cli"
+        vim.api.nvim_buf_call(term_buf, function()
+          vim.fn.jobstart({ "bash", "-c", "printf '\\033]9;agy turn done\\007'" }, { term = true, cwd = tmp })
+        end)
+
+        local received = vim.wait(1000, function()
+          return #captured > 0
+        end, 20)
+        assert.is_true(received, "Expected live TermRequest to invoke desktop notification dispatcher")
+        assert.equal("agy-cli", captured[1].info.summary)
+        assert.equal("agy turn done", captured[1].info.body)
+        assert.is_true(
+          vim.tbl_contains(captured[1].cmd, "string:x-canonical-private-synchronous:lvim-term-" .. tostring(term_buf))
+        )
+      end)
+
+      lvim.builtin.terminal.desktop_notifications = orig_cfg
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
+  end)
 end)
