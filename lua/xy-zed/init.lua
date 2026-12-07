@@ -103,8 +103,14 @@ function M.load(variant)
     pcall(function()
       local bl_hl = require "bufferline.highlights"
       local bl_cfg = require "bufferline.config"
+      local updated = bl_cfg.update_highlights()
+      if updated and updated.highlights and updated.highlights.buffer_selected then
+        updated.highlights.buffer_selected.bg = c.bg_tab_selected
+        updated.highlights.buffer_selected.underline = true
+        updated.highlights.buffer_selected.sp = c.accent
+      end
       bl_hl.reset_icon_hl_cache()
-      bl_hl.set_all(bl_cfg.update_highlights())
+      bl_hl.set_all(updated)
     end)
   end
 

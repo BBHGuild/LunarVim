@@ -121,9 +121,19 @@ describe("xy-zed colorscheme", function()
       assert.is_true(panel_heading.bold)
 
       local bl_ind = get_hl "BufferLineIndicatorSelected"
-      assert.equal(normal.bg, bl_ind.bg)
+      local bl_sel = get_hl "BufferLineBufferSelected"
+      local bl_bg = get_hl "BufferLineBackground"
+      assert.equal(hex_to_int(c.bg_tab_selected), bl_ind.bg)
       assert.equal(hex_to_int(c.accent), bl_ind.fg)
-      assert.equal(tl_fill.bg, get_hl("BufferLineBackground").bg)
+      assert.equal(hex_to_int(c.bg_tab_selected), bl_sel.bg)
+      assert.are_not.equal(tl_fill.bg, bl_sel.bg)
+      assert.are_not.equal(normal.bg, bl_sel.bg)
+      assert.is_true(bl_sel.bold)
+      assert.is_true(bl_sel.underline)
+      assert.equal(hex_to_int(c.accent), bl_sel.sp)
+      assert.is_true(contrast_ratio(bl_sel.fg, bl_sel.bg) >= 7.0)
+      assert.equal(tl_fill.bg, bl_bg.bg)
+      assert.is_true(contrast_ratio(bl_bg.fg, bl_bg.bg) >= 3.5)
       assert.equal(tl_fill.bg, get_hl("BufferLineCloseButton").bg)
       assert.equal(tl_fill.bg, get_hl("BufferLineSeparator").bg)
 

@@ -394,15 +394,23 @@ theme.set_highlights = function(variant)
   -- BufferLine
   -- =========================================================================
   hl(0, "BufferLineFill", { fg = c.fg_inactive, bg = c.bg_dark })
-  hl(0, "BufferLineBackground", { fg = c.fg_dark, bg = c.bg_dark })
+  hl(0, "BufferLineBackground", { fg = c.fg_inactive, bg = c.bg_dark })
   hl(0, "BufferLineOffsetSeparator", { fg = c.border, bg = c.bg_dark })
   hl(0, "BufferLineTruncMarker", { fg = c.fg_dark, bg = c.bg_dark })
   hl(0, "BufferLineTabClose", { fg = c.fg_inactive, bg = c.bg_dark })
 
   local bl_states = {
-    { suffix = "", bg = c.bg_dark, fg = c.fg_dark, muted = c.fg_inactive, bold = nil },
-    { suffix = "Visible", bg = c.bg_surface, fg = c.fg, muted = c.fg_dark, bold = nil },
-    { suffix = "Selected", bg = c.bg, fg = c.fg, muted = c.fg_dark, bold = true },
+    { suffix = "", bg = c.bg_dark, fg = c.fg_inactive, muted = c.fg_inactive, bold = nil, underline = nil, sp = nil },
+    { suffix = "Visible", bg = c.bg_surface, fg = c.fg_dark, muted = c.fg_inactive, bold = nil, underline = nil, sp = nil },
+    {
+      suffix = "Selected",
+      bg = c.bg_tab_selected,
+      fg = c.fg,
+      muted = c.fg_dark,
+      bold = true,
+      underline = true,
+      sp = c.accent,
+    },
   }
   local bl_diags = {
     { "Error", c.error },
@@ -411,25 +419,47 @@ theme.set_highlights = function(variant)
     { "Hint", c.hint },
   }
   for _, s in ipairs(bl_states) do
-    local suf, bg, bold = s.suffix, s.bg, s.bold
+    local suf, bg, bold, ul, sp = s.suffix, s.bg, s.bold, s.underline, s.sp
     local is_sel = suf == "Selected"
     local ind_fg = is_sel and c.accent or (suf == "Visible" and c.teal or c.border)
-    hl(0, "BufferLineBuffer" .. suf, { fg = s.fg, bg = bg, bold = bold })
-    hl(0, "BufferLineCloseButton" .. suf, { fg = s.muted, bg = bg })
-    hl(0, "BufferLineSeparator" .. suf, { fg = c.border, bg = bg })
-    hl(0, "BufferLineIndicator" .. suf, { fg = ind_fg, bg = bg })
-    hl(0, "BufferLineModified" .. suf, { fg = is_sel and c.accent or c.yellow, bg = bg })
-    hl(0, "BufferLineDuplicate" .. suf, { fg = s.muted, bg = bg, italic = not is_sel or nil })
-    hl(0, "BufferLineNumbers" .. suf, { fg = suf == "" and s.muted or s.fg, bg = bg, bold = bold })
-    hl(0, "BufferLinePick" .. suf, { fg = c.red, bg = bg, bold = true })
-    hl(0, "BufferLineDiagnostic" .. suf, { fg = suf == "" and s.muted or s.fg, bg = bg, bold = bold })
+    local sep_fg = is_sel and c.accent or c.border
+    local mod_fg = is_sel and c.gitsigns_change or c.yellow
+    hl(0, "BufferLineBuffer" .. suf, { fg = s.fg, bg = bg, bold = bold, underline = ul, sp = sp })
+    hl(0, "BufferLineCloseButton" .. suf, { fg = s.muted, bg = bg, underline = ul, sp = sp })
+    hl(0, "BufferLineSeparator" .. suf, { fg = sep_fg, bg = bg, underline = ul, sp = sp })
+    hl(
+      0,
+      "BufferLineIndicator" .. suf,
+      { fg = ind_fg, bg = bg, bold = is_sel or nil, underline = ul, sp = sp }
+    )
+    hl(0, "BufferLineModified" .. suf, { fg = mod_fg, bg = bg, underline = ul, sp = sp })
+    hl(
+      0,
+      "BufferLineDuplicate" .. suf,
+      { fg = s.muted, bg = bg, italic = not is_sel or nil, underline = ul, sp = sp }
+    )
+    hl(
+      0,
+      "BufferLineNumbers" .. suf,
+      { fg = suf == "" and s.muted or s.fg, bg = bg, bold = bold, underline = ul, sp = sp }
+    )
+    hl(0, "BufferLinePick" .. suf, { fg = c.red, bg = bg, bold = true, underline = ul, sp = sp })
+    hl(
+      0,
+      "BufferLineDiagnostic" .. suf,
+      { fg = suf == "" and s.muted or s.fg, bg = bg, bold = bold, underline = ul, sp = sp }
+    )
     if suf ~= "Visible" then
-      hl(0, "BufferLineTab" .. suf, { fg = s.fg, bg = bg, bold = bold })
-      hl(0, "BufferLineTabSeparator" .. suf, { fg = c.border, bg = bg })
+      hl(0, "BufferLineTab" .. suf, { fg = s.fg, bg = bg, bold = bold, underline = ul, sp = sp })
+      hl(0, "BufferLineTabSeparator" .. suf, { fg = sep_fg, bg = bg, underline = ul, sp = sp })
     end
     for _, diag in ipairs(bl_diags) do
-      hl(0, "BufferLine" .. diag[1] .. suf, { fg = diag[2], bg = bg, bold = bold })
-      hl(0, "BufferLine" .. diag[1] .. "Diagnostic" .. suf, { fg = diag[2], bg = bg, bold = bold })
+      hl(0, "BufferLine" .. diag[1] .. suf, { fg = diag[2], bg = bg, bold = bold, underline = ul, sp = sp })
+      hl(
+        0,
+        "BufferLine" .. diag[1] .. "Diagnostic" .. suf,
+        { fg = diag[2], bg = bg, bold = bold, underline = ul, sp = sp }
+      )
     end
   end
 

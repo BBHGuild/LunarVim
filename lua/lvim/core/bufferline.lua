@@ -79,7 +79,7 @@ M.config = function()
       left_mouse_command = "buffer %d", -- can be a string | function, see "Mouse actions"
       middle_mouse_command = nil, -- can be a string | function, see "Mouse actions"
       indicator = {
-        icon = lvim.icons.ui.BoldLineLeft, -- this should be omitted if indicator style is not 'icon'
+        icon = "▌", -- thick half-block bar to mark the active buffer tab
         style = "icon", -- can also be 'underline'|'none',
       },
       buffer_close_icon = lvim.icons.ui.Close,
@@ -165,6 +165,34 @@ M.config = function()
   }
 end
 
+---Keep bufferline's internal buffer_selected spec aligned with the active theme's
+---BufferLineBufferSelected group so dynamically generated devicon highlights match
+---the active tab's background and underline across theme loads and dark/light toggles.
+function M.sync_selected_icon_highlights()
+  pcall(function()
+    local bl_cfg = require "bufferline.config"
+    local bl_hl = require "bufferline.highlights"
+    local sel = vim.api.nvim_get_hl(0, { name = "BufferLineBufferSelected", link = false })
+    if not sel or vim.tbl_isempty(sel) then
+      return
+    end
+    local target = bl_cfg.highlights and bl_cfg.highlights.buffer_selected
+    if not target then
+      return
+    end
+    if type(sel.bg) == "number" then
+      target.bg = string.format("#%06x", sel.bg)
+    end
+    if sel.underline ~= nil then
+      target.underline = sel.underline
+    end
+    if type(sel.sp) == "number" then
+      target.sp = string.format("#%06x", sel.sp)
+    end
+    bl_hl.reset_icon_hl_cache()
+  end)
+end
+
 M.setup = function()
   require("lvim.keymappings").load(lvim.builtin.bufferline.keymap)
 
@@ -180,6 +208,13 @@ M.setup = function()
     options = lvim.builtin.bufferline.options,
     highlights = lvim.builtin.bufferline.highlights,
   }
+
+  M.sync_selected_icon_highlights()
+  local sync_group = vim.api.nvim_create_augroup("LvimBufferLineSelectedSync", { clear = true })
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = sync_group,
+    callback = M.sync_selected_icon_highlights,
+  })
 
   if lvim.builtin.bufferline.on_config_done then
     lvim.builtin.bufferline.on_config_done()
