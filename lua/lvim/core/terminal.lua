@@ -265,6 +265,67 @@ M.parse_terminal_notification = function(seq, bufnr)
   return nil
 end
 
+local DEFAULT_NOTIFICATION_SOUND = "/usr/share/sounds/freedesktop/stereo/complete.oga"
+
+local function spawn_detached(argv)
+  if vim.system then
+    pcall(vim.system, argv, { detach = true })
+  else
+    pcall(vim.fn.jobstart, argv, { detach = true })
+  end
+end
+
+local function resolve_sound_player_cmd(path)
+  if type(path) ~= "string" or path == "" then
+    return nil
+  end
+  local expanded = vim.fn.expand(path)
+  if expanded == "" or vim.fn.filereadable(expanded) ~= 1 then
+    return nil
+  end
+  for _, player in ipairs { "pw-play", "paplay", "afplay" } do
+    if vim.fn.executable(player) == 1 then
+      return { player, expanded }
+    end
+  end
+  return nil
+end
+
+---Resolve a desktop notification `sound` option into an executable argv list.
+---Accepts `true` (default system sound), `false`/`nil` (disabled), a file path,
+---or a custom argv table (e.g. `{ "pw-play", "/path/to/sound.oga" }`).
+---@param sound_opt boolean|string|string[]|nil
+---@return string[]|nil
+M.resolve_notification_sound_cmd = function(sound_opt)
+  if sound_opt == false or sound_opt == nil then
+    return nil
+  end
+  if sound_opt == true then
+    local cmd = resolve_sound_player_cmd(DEFAULT_NOTIFICATION_SOUND)
+    if cmd then
+      return cmd
+    end
+    if vim.fn.executable "canberra-gtk-play" == 1 then
+      return { "canberra-gtk-play", "-i", "complete" }
+    end
+    return nil
+  end
+  if type(sound_opt) == "string" then
+    return resolve_sound_player_cmd(sound_opt)
+  end
+  if type(sound_opt) == "table" and #sound_opt > 0 and type(sound_opt[1]) == "string" and sound_opt[1] ~= "" then
+    if vim.fn.executable(sound_opt[1]) ~= 1 then
+      return nil
+    end
+    local copy = {}
+    for i = 1, #sound_opt do
+      copy[i] = tostring(sound_opt[i])
+    end
+    return copy
+  end
+  return nil
+end
+
 ---Handle a terminal TermRequest sequence and dispatch a desktop notification when appropriate.
 ---@param bufnr integer
 ---@param seq string
@@ -344,6 +405,8 @@ M.handle_terminal_request = function(bufnr, seq, overrides)
     cmd[#cmd + 1] = body
   end
 
+  local sound_cmd = M.resolve_notification_sound_cmd(opts.sound)
+
   local dispatcher = (overrides and overrides.dispatcher) or opts.dispatcher
   if type(dispatcher) == "function" then
     last_notify_ns[bufnr] = now_ns
@@ -353,6 +416,7 @@ M.handle_terminal_request = function(bufnr, seq, overrides)
       body = body,
       urgency = urgency,
       protocol = parsed.protocol,
+      sound_cmd = sound_cmd,
     })
     return true, cmd
   end
@@ -365,10 +429,9 @@ M.handle_terminal_request = function(bufnr, seq, overrides)
   end
 
   last_notify_ns[bufnr] = now_ns
-  if vim.system then
-    pcall(vim.system, cmd, { detach = true })
-  else
-    pcall(vim.fn.jobstart, cmd, { detach = true })
+  spawn_detached(cmd)
+  if sound_cmd then
+    spawn_detached(sound_cmd)
   end
   return true, cmd
 end
@@ -447,6 +510,7 @@ M.config = function()
       app_name = "LunarVim",
       urgency = "normal",
       timeout_ms = nil,
+      sound = true,
       debug = false,
     },
     -- Add executables on the config.lua

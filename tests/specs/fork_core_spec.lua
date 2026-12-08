@@ -3136,5 +3136,93 @@ describe("fork core modules", function()
       vim.fn.delete(tmp, "rf")
       assert.is_true(ok, tostring(err))
     end)
+
+    it("resolves desktop notification sound commands and respects opt-out/custom overrides", function()
+      local orig_cfg = vim.deepcopy(lvim.builtin.terminal.desktop_notifications)
+      local tmp = vim.fn.tempname()
+      vim.fn.mkdir(tmp, "p")
+      local custom_sound = tmp .. "/ping.oga"
+      vim.fn.writefile({ "fake-audio" }, custom_sound)
+
+      local ok, err = pcall(function()
+        -- Default config enables sound
+        terminal.config()
+        assert.is_true(lvim.builtin.terminal.desktop_notifications.sound)
+
+        -- Opt-out returns nil
+        assert.is_nil(terminal.resolve_notification_sound_cmd(false))
+        assert.is_nil(terminal.resolve_notification_sound_cmd(nil))
+
+        -- Custom command table is preserved when executable and rejected otherwise
+        assert.same({ "sh", "-c", "true" }, terminal.resolve_notification_sound_cmd { "sh", "-c", "true" })
+        assert.is_nil(terminal.resolve_notification_sound_cmd { "__nonexistent_audio_player__", custom_sound })
+        assert.is_nil(terminal.resolve_notification_sound_cmd {})
+
+        -- Non-existent file path returns nil
+        assert.is_nil(terminal.resolve_notification_sound_cmd(tmp .. "/missing.oga"))
+
+        -- Readable custom file path resolves when a supported player is installed
+        local has_player = vim.fn.executable "pw-play" == 1
+          or vim.fn.executable "paplay" == 1
+          or vim.fn.executable "afplay" == 1
+        local file_cmd = terminal.resolve_notification_sound_cmd(custom_sound)
+        if has_player then
+          assert.is_table(file_cmd)
+          assert.equal(custom_sound, file_cmd[2])
+        else
+          assert.is_nil(file_cmd)
+        end
+
+        -- Boolean true resolves default freedesktop sound or canberra fallback when available
+        local default_cmd = terminal.resolve_notification_sound_cmd(true)
+        if
+          (has_player and vim.fn.filereadable "/usr/share/sounds/freedesktop/stereo/complete.oga" == 1)
+          or vim.fn.executable "canberra-gtk-play" == 1
+        then
+          assert.is_table(default_cmd)
+          assert.is_true(#default_cmd >= 2)
+        end
+
+        -- Dispatcher receives resolved sound_cmd only when sound is enabled and notification is not suppressed
+        local term_buf = track_buf(vim.api.nvim_create_buf(true, false))
+        vim.api.nvim_buf_call(term_buf, function()
+          if vim.fn.has "nvim-0.11" == 1 then
+            vim.fn.jobstart({ "sh" }, { term = true, cwd = tmp })
+          else
+            vim.fn.termopen({ "sh" }, { cwd = tmp })
+          end
+        end)
+
+        local captured = {}
+        local function dispatcher(cmd, info)
+          captured[#captured + 1] = { cmd = cmd, info = info }
+        end
+
+        lvim.builtin.terminal.desktop_notifications = {
+          enabled = true,
+          cooldown_ms = 0,
+          when_focused = true,
+          sound = { "sh", "-c", "true" },
+        }
+        assert.is_true(terminal.handle_terminal_request(term_buf, "\027]9;with sound", {
+          focused = true,
+          now_ns = 100 * 1e9,
+          dispatcher = dispatcher,
+        }))
+        assert.same({ "sh", "-c", "true" }, captured[1].info.sound_cmd)
+
+        lvim.builtin.terminal.desktop_notifications.sound = false
+        assert.is_true(terminal.handle_terminal_request(term_buf, "\027]9;muted", {
+          focused = true,
+          now_ns = 101 * 1e9,
+          dispatcher = dispatcher,
+        }))
+        assert.is_nil(captured[2].info.sound_cmd)
+      end)
+
+      lvim.builtin.terminal.desktop_notifications = orig_cfg
+      vim.fn.delete(tmp, "rf")
+      assert.is_true(ok, tostring(err))
+    end)
   end)
 end)
