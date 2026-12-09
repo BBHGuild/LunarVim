@@ -904,17 +904,10 @@ M.resolve_project_root = function(bufnr)
   return M.resolve_project_root_for_dir(M.resolve_context_dir(bufnr))
 end
 
-local TERM_ESC = vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true)
-local NORMAL_ESC = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-local UNWIND_MODES = {
-  t = TERM_ESC,
-  i = NORMAL_ESC,
-  v = NORMAL_ESC,
-  V = NORMAL_ESC,
-  ["\22"] = NORMAL_ESC,
-  s = NORMAL_ESC,
-  S = NORMAL_ESC,
-  ["\19"] = NORMAL_ESC,
+local STOPINSERT_MODES = {
+  t = true,
+  i = true,
+  R = true,
 }
 
 local function do_lazygit_toggle(use_root, precomputed_dir)
@@ -989,20 +982,12 @@ M.lazygit_toggle = function(opts)
   end
 
   local use_root = opts and opts.use_root or false
-  local mode = vim.api.nvim_get_mode().mode
-  local escape_seq = UNWIND_MODES[mode:sub(1, 1)]
-  if escape_seq then
-    -- Let Neovim cleanly unwind terminal_enter()/insert mode before opening/closing the float;
-    -- calling startinsert! inside an active terminal-mode callback leaves the new float stuck in nt.
-    local target_dir = not (lazygit_state.term and lazygit_state.term:is_open()) and M.resolve_git_root(use_root) or nil
-    vim.api.nvim_feedkeys(escape_seq, "n", false)
-    vim.schedule(function()
-      do_lazygit_toggle(use_root, target_dir)
-    end)
-    return
-  end
-
-  do_lazygit_toggle(use_root, nil)
+  local target_dir = not (lazygit_state.term and lazygit_state.term:is_open()) and M.resolve_git_root(use_root) or nil
+  -- Let Neovim cleanly unwind terminal_enter()/insert mode before opening/closing the float;
+  -- calling startinsert! inside an active terminal-mode callback leaves the new float stuck in nt.
+  require("lvim.core.navigation").run_after_mode_exit(function()
+    do_lazygit_toggle(use_root, target_dir)
+  end)
 end
 
 local TERMINAL_DOCK_FILETYPES = {
@@ -1122,16 +1107,16 @@ M.open_terminal_buffer = function(opts)
     target_dir = M.resolve_project_root(source_buf)
   end
 
-  local mode = vim.api.nvim_get_mode().mode
-  local escape_seq = UNWIND_MODES[mode:sub(1, 1)]
-  if escape_seq then
-    vim.api.nvim_feedkeys(escape_seq, "n", false)
+  local prefix = vim.api.nvim_get_mode().mode:sub(1, 1)
+  if STOPINSERT_MODES[prefix] then
+    vim.cmd "stopinsert"
     vim.schedule(function()
       do_open_terminal_buffer(target_dir)
     end)
     return nil
   end
 
+  require("lvim.core.navigation").exit_active_mode()
   return do_open_terminal_buffer(target_dir)
 end
 

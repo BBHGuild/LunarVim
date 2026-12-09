@@ -86,8 +86,9 @@ local defaults = {
     ["<C-w>c"] = "<C-\\><C-N><C-w>c",
     ["<C-w>p"] = "<C-\\><C-N><C-w>p",
     ["<C-q>"] = function()
-      require("lvim.core.navigation").exit_active_mode()
-      require("lvim.core.commands").toggle_quickfix()
+      require("lvim.core.navigation").run_after_mode_exit(function()
+        require("lvim.core.commands").toggle_quickfix()
+      end)
     end,
     ["<M-Space>"] = nav "open_leader_menu",
     ["<S-Esc>"] = "<C-\\><C-N>",

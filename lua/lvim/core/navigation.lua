@@ -9,10 +9,13 @@ M.AUX_FILETYPES = {
   toggleterm = true,
 }
 
-local TERM_ESC = vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true)
 local NORMAL_ESC = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-local ESC_MODES = {
+local STOPINSERT_MODES = {
+  t = true,
   i = true,
+  R = true,
+}
+local VISUAL_SELECT_MODES = {
   v = true,
   V = true,
   ["\22"] = true,
@@ -238,20 +241,52 @@ M.sort_buffers_mru = function(a, b)
   return a < b
 end
 
----Exit insert, terminal, visual, or select mode synchronously
+---Exit terminal, insert, replace, visual, or select mode safely.
+---Terminal/Insert/Replace modes run inside nested C `state_enter()` loops (`terminal_enter` /
+---`insert_enter`), where `nvim_feedkeys(..., "nx", false)` mutates `State` to `MODE_NORMAL`
+---without unwinding the outer loop — leaving Terminal mode trapped in a corrupted `nt` state
+---that expands Normal-mode mappings (e.g. `Y` -> `y$`, `<Space>` -> leader) into the PTY.
+---Using `:stopinsert` cleanly unwinds those loops on return to the event loop.
 M.exit_active_mode = function()
   local mode = vim.api.nvim_get_mode().mode
   local prefix = mode:sub(1, 1)
-  if prefix == "t" then
-    vim.api.nvim_feedkeys(TERM_ESC, "nx", false)
-  elseif ESC_MODES[prefix] then
+  if STOPINSERT_MODES[prefix] then
+    vim.cmd "stopinsert"
+  elseif VISUAL_SELECT_MODES[prefix] then
     vim.api.nvim_feedkeys(NORMAL_ESC, "nx", false)
   end
 end
 
----Exit active mode and move focus out of floating or auxiliary windows
-M.focus_main_window = function()
-  M.exit_active_mode()
+---Exit any active input/selection mode and invoke `fn` once Neovim has unwound to Normal mode.
+---When called from Terminal/Insert/Replace mode, schedules `fn` after `:stopinsert` so
+---`terminal_enter()` / `insert_enter()` finishes unwinding before `fn` runs (preventing
+---subsequent `:startinsert` calls in pickers/floats from being cancelled).
+---@param fn fun()
+M.run_after_mode_exit = function(fn)
+  local prefix = vim.api.nvim_get_mode().mode:sub(1, 1)
+  if STOPINSERT_MODES[prefix] then
+    vim.cmd "stopinsert"
+    vim.schedule(fn)
+    return
+  end
+  if VISUAL_SELECT_MODES[prefix] then
+    vim.api.nvim_feedkeys(NORMAL_ESC, "nx", false)
+  end
+  fn()
+end
+
+---Move focus out of floating or auxiliary windows into a main editing window.
+---Exits insert/replace/visual/select modes, while preserving Terminal mode (`t`) by default
+---so terminal-to-terminal buffer switches (e.g. `<M-1..9>`, `<C-Tab>`, `<C-S-Tab>`) stay
+---cleanly inside `terminal_enter()` and terminal-to-file switches unwind automatically via
+---Neovim's `terminal_check()`.
+---@param opts? { exit_terminal?: boolean }
+M.focus_main_window = function(opts)
+  local exit_terminal = opts and opts.exit_terminal == true
+  local prefix = vim.api.nvim_get_mode().mode:sub(1, 1)
+  if prefix ~= "t" or exit_terminal then
+    M.exit_active_mode()
+  end
   local cur_win = vim.api.nvim_get_current_win()
   local cur_cfg = vim.api.nvim_win_get_config(cur_win)
   local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
@@ -284,8 +319,10 @@ local function with_telescope(fn)
     vim.notify("Telescope is not available", vim.log.levels.WARN)
     return
   end
-  M.focus_main_window()
-  fn(builtin)
+  M.run_after_mode_exit(function()
+    M.focus_main_window { exit_terminal = true }
+    fn(builtin)
+  end)
 end
 
 local function focus_existing_telescope_prompt()
@@ -412,54 +449,63 @@ M.toggle_explorer = function()
     target_dir = require("lvim.core.terminal").resolve_project_root()
   end
 
-  M.exit_active_mode()
-
-  local ok_api, api = pcall(require, "nvim-tree.api")
-  if not ok_api then
-    if vim.fn.exists ":NvimTreeToggle" == 2 then
-      vim.cmd "NvimTreeToggle"
-    else
-      vim.notify("NvimTree is not available", vim.log.levels.WARN)
+  local function do_toggle()
+    local ok_api, api = pcall(require, "nvim-tree.api")
+    if not ok_api then
+      if vim.fn.exists ":NvimTreeToggle" == 2 then
+        vim.cmd "NvimTreeToggle"
+      else
+        vim.notify("NvimTree is not available", vim.log.levels.WARN)
+      end
+      return
     end
+
+    local ok_view, view = pcall(require, "nvim-tree.view")
+    if ok_view and view.is_visible() then
+      api.tree.close()
+      return
+    end
+
+    local toggle_opts = {}
+    local has_target = target_dir and vim.fn.isdirectory(target_dir) == 1
+    if has_target then
+      local ok_core, core = pcall(require, "nvim-tree.core")
+      local current_root = ok_core and core.get_cwd and core.get_cwd() or nil
+      if not current_root or current_root ~= target_dir then
+        toggle_opts.path = target_dir
+      end
+    end
+
+    local ok_lib, lib = pcall(require, "nvim-tree.lib")
+    local prev_respect = ok_lib and lib.respect_buf_cwd or nil
+    if has_target and ok_lib and prev_respect then
+      lib.respect_buf_cwd = false
+    end
+    local ok_toggle, toggle_err = pcall(api.tree.toggle, toggle_opts)
+    if has_target and ok_lib and prev_respect ~= nil then
+      lib.respect_buf_cwd = prev_respect
+    end
+    if not ok_toggle then
+      vim.notify("Failed to toggle NvimTree: " .. tostring(toggle_err), vim.log.levels.WARN)
+      return
+    end
+
+    if has_target then
+      local ok_core, core = pcall(require, "nvim-tree.core")
+      if ok_core and core.get_cwd and core.get_cwd() ~= target_dir then
+        pcall(api.tree.change_root, target_dir)
+      end
+    end
+  end
+
+  -- Closing the sidebar while typing in a terminal keeps focus on the terminal:
+  -- avoid leaving Terminal mode unnecessarily.
+  if is_visible and vim.api.nvim_get_mode().mode:sub(1, 1) == "t" then
+    do_toggle()
     return
   end
 
-  local ok_view, view = pcall(require, "nvim-tree.view")
-  if ok_view and view.is_visible() then
-    api.tree.close()
-    return
-  end
-
-  local toggle_opts = {}
-  local has_target = target_dir and vim.fn.isdirectory(target_dir) == 1
-  if has_target then
-    local ok_core, core = pcall(require, "nvim-tree.core")
-    local current_root = ok_core and core.get_cwd and core.get_cwd() or nil
-    if not current_root or current_root ~= target_dir then
-      toggle_opts.path = target_dir
-    end
-  end
-
-  local ok_lib, lib = pcall(require, "nvim-tree.lib")
-  local prev_respect = ok_lib and lib.respect_buf_cwd or nil
-  if has_target and ok_lib and prev_respect then
-    lib.respect_buf_cwd = false
-  end
-  local ok_toggle, toggle_err = pcall(api.tree.toggle, toggle_opts)
-  if has_target and ok_lib and prev_respect ~= nil then
-    lib.respect_buf_cwd = prev_respect
-  end
-  if not ok_toggle then
-    vim.notify("Failed to toggle NvimTree: " .. tostring(toggle_err), vim.log.levels.WARN)
-    return
-  end
-
-  if has_target then
-    local ok_core, core = pcall(require, "nvim-tree.core")
-    if ok_core and core.get_cwd and core.get_cwd() ~= target_dir then
-      pcall(api.tree.change_root, target_dir)
-    end
-  end
+  M.run_after_mode_exit(do_toggle)
 end
 
 ---Open Telescope project file finder from an active editing window

@@ -3225,4 +3225,351 @@ describe("fork core modules", function()
       assert.is_true(ok, tostring(err))
     end)
   end)
+
+  describe("terminal and insert mode unwinding without state corruption", function()
+    it("uses :stopinsert instead of synchronous feedkeys('nx') for t/i/R modes and preserves t mode in focus_main_window", function()
+      local orig_get_mode = vim.api.nvim_get_mode
+      local orig_feedkeys = vim.api.nvim_feedkeys
+      local orig_cmd = vim.cmd
+      local orig_schedule = vim.schedule
+      local orig_nt_view = package.loaded["nvim-tree.view"]
+      local orig_nt_api = package.loaded["nvim-tree.api"]
+
+      local fake_mode = "n"
+      local feedkeys_calls = {}
+      local cmd_calls = {}
+      local scheduled = {}
+
+      local ok, err = pcall(function()
+        vim.api.nvim_get_mode = function()
+          return { mode = fake_mode, blocking = false }
+        end
+        vim.api.nvim_feedkeys = function(keys, mode, escape_ks)
+          feedkeys_calls[#feedkeys_calls + 1] = { keys = keys, mode = mode, escape_ks = escape_ks }
+        end
+        vim.cmd = function(arg)
+          cmd_calls[#cmd_calls + 1] = arg
+        end
+        vim.schedule = function(fn)
+          scheduled[#scheduled + 1] = fn
+        end
+
+        -- 1. exit_active_mode must use :stopinsert (never feedkeys 'nx') in t, i, and R modes
+        for _, m in ipairs { "t", "i", "ic", "R", "Rv" } do
+          feedkeys_calls = {}
+          cmd_calls = {}
+          fake_mode = m
+          navigation.exit_active_mode()
+          assert.same({ "stopinsert" }, cmd_calls, "expected :stopinsert for mode " .. m)
+          assert.same({}, feedkeys_calls, "must not call nvim_feedkeys in mode " .. m)
+        end
+
+        -- 2. Visual and Select modes still exit synchronously via <Esc> 'nx'
+        for _, m in ipairs { "v", "V", "\22", "s", "S", "\19" } do
+          feedkeys_calls = {}
+          cmd_calls = {}
+          fake_mode = m
+          navigation.exit_active_mode()
+          assert.same({}, cmd_calls)
+          assert.equal(1, #feedkeys_calls)
+          assert.equal("nx", feedkeys_calls[1].mode)
+        end
+
+        -- 3. focus_main_window preserves Terminal mode by default so term->term stays in terminal_enter()
+        feedkeys_calls = {}
+        cmd_calls = {}
+        fake_mode = "t"
+        navigation.focus_main_window()
+        assert.same({}, cmd_calls)
+        assert.same({}, feedkeys_calls)
+
+        -- Explicit opt-in exits Terminal mode via :stopinsert
+        navigation.focus_main_window { exit_terminal = true }
+        assert.same({ "stopinsert" }, cmd_calls)
+        assert.same({}, feedkeys_calls)
+
+        -- Insert/Replace modes still exit on focus_main_window()
+        cmd_calls = {}
+        fake_mode = "i"
+        navigation.focus_main_window()
+        assert.same({ "stopinsert" }, cmd_calls)
+
+        -- 4. run_after_mode_exit defers via vim.schedule after :stopinsert in t/i/R, and runs synchronously in n/v
+        local ran = 0
+        cmd_calls = {}
+        scheduled = {}
+        fake_mode = "t"
+        navigation.run_after_mode_exit(function()
+          ran = ran + 1
+        end)
+        assert.same({ "stopinsert" }, cmd_calls)
+        assert.equal(0, ran)
+        assert.equal(1, #scheduled)
+        scheduled[1]()
+        assert.equal(1, ran)
+
+        cmd_calls = {}
+        scheduled = {}
+        fake_mode = "n"
+        navigation.run_after_mode_exit(function()
+          ran = ran + 1
+        end)
+        assert.same({}, cmd_calls)
+        assert.equal(0, #scheduled)
+        assert.equal(2, ran)
+
+        -- 5. Closing an already-visible NvimTree from Terminal mode does not exit Terminal mode
+        local tree_closed = false
+        package.loaded["nvim-tree.view"] = {
+          is_visible = function()
+            return true
+          end,
+        }
+        package.loaded["nvim-tree.api"] = {
+          tree = {
+            close = function()
+              tree_closed = true
+            end,
+          },
+        }
+        cmd_calls = {}
+        feedkeys_calls = {}
+        scheduled = {}
+        fake_mode = "t"
+        navigation.toggle_explorer()
+        assert.is_true(tree_closed)
+        assert.same({}, cmd_calls)
+        assert.same({}, feedkeys_calls)
+        assert.equal(0, #scheduled)
+      end)
+
+      vim.api.nvim_get_mode = orig_get_mode
+      vim.api.nvim_feedkeys = orig_feedkeys
+      vim.cmd = orig_cmd
+      vim.schedule = orig_schedule
+      package.loaded["nvim-tree.view"] = orig_nt_view
+      package.loaded["nvim-tree.api"] = orig_nt_api
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("keeps terminal input intact (no Y->y$ or Space hijack) when switching between terminals in live terminal_enter()", function()
+      local repo_root = vim.fn.getcwd()
+      local script_file = vim.fn.tempname() .. ".lua"
+      local script = string.format(
+        [[
+package.path = %q .. "/lua/?.lua;" .. %q .. "/lua/?/init.lua;" .. package.path
+local navigation = require "lvim.core.navigation"
+navigation.setup_mru()
+
+vim.g.mapleader = " "
+local space_hit = 0
+vim.keymap.set("n", "<Space>", function()
+  space_hit = space_hit + 1
+end, { noremap = true, silent = true })
+
+-- Mirror user BufEnter auto-startinsert on terminal buffers
+vim.api.nvim_create_autocmd("BufEnter", {
+  callback = function()
+    if vim.bo.buftype == "terminal" and vim.api.nvim_win_get_config(0).relative == "" then
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(0) and vim.bo.buftype == "terminal" and vim.api.nvim_win_get_config(0).relative == "" then
+          vim.cmd "startinsert"
+        end
+      end)
+    end
+  end,
+})
+
+local failures = {}
+local function check(cond, msg)
+  if not cond then
+    failures[#failures + 1] = msg
+  end
+end
+
+local function spawn_cat_term()
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_set_current_buf(buf)
+  if vim.fn.has "nvim-0.11" == 1 then
+    vim.fn.jobstart({ "cat" }, { term = true })
+  else
+    vim.fn.termopen { "cat" }
+  end
+  return buf
+end
+
+local b1 = spawn_cat_term()
+local b2 = spawn_cat_term()
+local f1 = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_buf_set_lines(f1, 0, -1, false, { "f1_l1", "f1_l2" })
+local f2 = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_buf_set_lines(f2, 0, -1, false, { "f2_l1", "f2_l2" })
+
+-- Mirror <M-1>/<M-2>/<M-3>/<M-4> (focus_main_window + bufferline.go_to -> nvim_set_current_buf)
+for idx, tb in ipairs { b1, b2, f1, f2 } do
+  vim.keymap.set({ "n", "i", "t", "v" }, "<M-" .. idx .. ">", function()
+    navigation.focus_main_window()
+    vim.api.nvim_set_current_buf(tb)
+  end, { noremap = true, silent = true })
+end
+vim.keymap.set({ "n", "i", "t", "x" }, "<C-Tab>", navigation.switch_recent_buffer, { noremap = true, silent = true })
+vim.keymap.set({ "n", "i", "t", "x" }, "<C-S-Tab>", function()
+  navigation.cycle_buffer "next"
+end, { noremap = true, silent = true })
+vim.keymap.set({ "n", "t" }, "<F6>", navigation.toggle_terminal_normal_mode, { noremap = true, silent = true })
+vim.keymap.set({ "n", "t" }, "<F7>", navigation.open_leader_menu, { noremap = true, silent = true })
+local float_buf, float_win
+vim.keymap.set("t", "<F8>", function()
+  navigation.run_after_mode_exit(function()
+    float_buf = vim.api.nvim_create_buf(false, true)
+    float_win = vim.api.nvim_open_win(float_buf, true, {
+      relative = "editor",
+      width = 20,
+      height = 3,
+      row = 1,
+      col = 1,
+    })
+    vim.cmd "startinsert"
+  end)
+end, { noremap = true, silent = true })
+
+vim.api.nvim_set_current_buf(b1)
+vim.cmd "startinsert"
+
+local steps = {}
+steps[1] = function()
+  check(vim.api.nvim_get_mode().mode == "t", "expected initial mode t, got " .. vim.api.nvim_get_mode().mode)
+  vim.api.nvim_input "<M-2>You are ok"
+  vim.defer_fn(steps[2], 120)
+end
+steps[2] = function()
+  local l2 = vim.api.nvim_buf_get_lines(b2, 0, 2, false)[1]
+  check(vim.api.nvim_get_current_buf() == b2, "expected b2 after <M-2>")
+  check(vim.api.nvim_get_mode().mode == "t", "expected mode t after <M-2>, got " .. vim.api.nvim_get_mode().mode)
+  check(space_hit == 0, "normal <Space> was hijacked on <M-2>: " .. space_hit)
+  check(l2 == "You are ok", "expected verbatim 'You are ok' in b2, got " .. vim.inspect(l2))
+
+  -- Same-tab <M-1> twice and MRU <C-Tab> back to b2
+  vim.api.nvim_input "<M-1><M-1>Yes space<C-Tab> Too"
+  vim.defer_fn(steps[3], 140)
+end
+steps[3] = function()
+  local l1 = vim.api.nvim_buf_get_lines(b1, 0, 2, false)[1]
+  local l2 = vim.api.nvim_buf_get_lines(b2, 0, 2, false)[1]
+  check(vim.api.nvim_get_current_buf() == b2, "expected b2 after <C-Tab>")
+  check(vim.api.nvim_get_mode().mode == "t", "expected mode t after <C-Tab>, got " .. vim.api.nvim_get_mode().mode)
+  check(space_hit == 0, "normal <Space> was hijacked after <C-Tab>: " .. space_hit)
+  check(l1 == "Yes space", "expected 'Yes space' in b1, got " .. vim.inspect(l1))
+  check(l2 == "You are ok Too", "expected 'You are ok Too' in b2, got " .. vim.inspect(l2))
+
+  -- Terminal -> File automatically unwinds terminal_enter() to Normal mode
+  vim.api.nvim_input "<M-3>j"
+  vim.defer_fn(steps[4], 120)
+end
+steps[4] = function()
+  check(vim.api.nvim_get_current_buf() == f1, "expected f1 after <M-3>")
+  check(vim.api.nvim_get_mode().mode == "n", "expected mode n on f1, got " .. vim.api.nvim_get_mode().mode)
+  check(vim.api.nvim_win_get_cursor(0)[1] == 2, "expected j to move cursor to line 2 in f1")
+
+  -- Insert mode -> focus_main_window + buffer switch cleanly unwinds insert_enter()
+  vim.cmd "startinsert"
+  vim.defer_fn(function()
+    vim.api.nvim_input "<M-4>"
+    vim.defer_fn(function()
+      check(vim.api.nvim_get_current_buf() == f2, "expected f2 after <M-4> from Insert mode")
+      check(vim.api.nvim_get_mode().mode == "n", "expected mode n on f2, got " .. vim.api.nvim_get_mode().mode)
+      vim.api.nvim_input "j"
+      vim.defer_fn(steps[5], 100)
+    end, 100)
+  end, 80)
+end
+steps[5] = function()
+  check(vim.api.nvim_win_get_cursor(0)[1] == 2, "expected j to move cursor in f2 instead of inserting")
+  check(vim.api.nvim_buf_get_lines(f2, 0, 1, false)[1] == "f2_l1", "f2 line1 must remain unmodified")
+
+  -- Replace mode -> focus_main_window + buffer switch cleanly unwinds insert_enter()
+  vim.api.nvim_input "R"
+  vim.defer_fn(function()
+    vim.api.nvim_input "<M-3>"
+    vim.defer_fn(function()
+      check(vim.api.nvim_get_current_buf() == f1, "expected f1 after <M-3> from Replace mode")
+      check(vim.api.nvim_get_mode().mode == "n", "expected mode n after Replace exit, got " .. vim.api.nvim_get_mode().mode)
+      vim.api.nvim_input "<M-1>"
+      vim.defer_fn(steps[6], 100)
+    end, 100)
+  end, 80)
+end
+steps[6] = function()
+  -- toggle_terminal_normal_mode exits cleanly to real nt (Y must not leak y$ to PTY)
+  check(vim.api.nvim_get_mode().mode == "t", "expected mode t back on b1, got " .. vim.api.nvim_get_mode().mode)
+  vim.api.nvim_input "<F6>"
+  vim.defer_fn(function()
+    check(vim.api.nvim_get_mode().mode == "nt", "expected mode nt after toggle, got " .. vim.api.nvim_get_mode().mode)
+    vim.api.nvim_input "Y"
+    vim.defer_fn(function()
+      local l1 = vim.api.nvim_buf_get_lines(b1, 0, 2, false)[1]
+      check(l1 == "Yes space", "Y in real nt must not leak y$, got " .. vim.inspect(l1))
+      -- Toggle back to t and test open_leader_menu (<F7>)
+      vim.api.nvim_input "<F6>"
+      vim.defer_fn(function()
+        vim.api.nvim_input "<F7>"
+        vim.defer_fn(steps[7], 120)
+      end, 100)
+    end, 100)
+  end, 100)
+end
+steps[7] = function()
+  check(vim.api.nvim_get_mode().mode == "nt", "expected mode nt after open_leader_menu, got " .. vim.api.nvim_get_mode().mode)
+  vim.api.nvim_input "Y"
+  vim.defer_fn(function()
+    local l1 = vim.api.nvim_buf_get_lines(b1, 0, 2, false)[1]
+    check(l1 == "Yes space", "Y after open_leader_menu must not leak y$, got " .. vim.inspect(l1))
+
+    -- run_after_mode_exit from t mode opens a Telescope-like float cleanly in Insert mode
+    vim.cmd "startinsert"
+    vim.defer_fn(function()
+      vim.api.nvim_input "<F8>"
+      vim.defer_fn(function()
+        local fm = vim.api.nvim_get_mode().mode
+        check(fm == "i", "expected float to open in Insert mode i, got " .. fm)
+        vim.api.nvim_input "abc"
+        vim.defer_fn(function()
+          local fl = float_buf and vim.api.nvim_buf_get_lines(float_buf, 0, 1, false)[1] or nil
+          check(fl == "abc", "expected 'abc' typed into float prompt, got " .. vim.inspect(fl))
+          if float_win and vim.api.nvim_win_is_valid(float_win) then
+            pcall(vim.api.nvim_win_close, float_win, true)
+          end
+          if #failures > 0 then
+            io.stderr:write(table.concat(failures, "\n") .. "\n")
+            vim.cmd "cq!"
+          else
+            vim.cmd "qa!"
+          end
+        end, 100)
+      end, 100)
+    end, 80)
+  end, 100)
+end
+
+vim.defer_fn(steps[1], 100)
+]],
+        repo_root,
+        repo_root
+      )
+
+      vim.fn.writefile(vim.split(script, "\n", { plain = true }), script_file)
+      local res
+      local ok, err = pcall(function()
+        res = vim
+          .system({ vim.v.progpath, "--headless", "--clean", "-u", "NONE", "-S", script_file }, {
+            text = true,
+            timeout = 10000,
+          })
+          :wait()
+      end)
+      vim.fn.delete(script_file)
+      assert.is_true(ok, tostring(err))
+      assert.equal(0, res.code, "live terminal_enter() regression failed:\n" .. (res.stderr or "") .. (res.stdout or ""))
+    end)
+  end)
 end)
