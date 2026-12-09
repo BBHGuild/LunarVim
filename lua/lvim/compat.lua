@@ -1,6 +1,7 @@
 local M = {}
 
 local applied = false
+local float_guard_applied = false
 
 local TYPE_ALIASES = {
   b = "boolean",
@@ -33,9 +34,65 @@ local function default_position_encoding(bufnr)
   return (clients[1] and clients[1].offset_encoding) or "utf-16"
 end
 
+---Prevent Neovim's `win_new_float()` from temporarily inheriting and expanding an active
+---terminal buffer's `libvterm` dimensions when opening a floating window larger than the
+---current terminal window. Without this guard, opening a full-screen float (e.g. LazyGit)
+---or a wide/tall float from a split terminal resizes the underlying terminal's `libvterm`
+---up and back down, reflowing full-width lines and desyncing non-alt-screen TUIs (like agy).
+local function install_terminal_float_guard()
+  if float_guard_applied then
+    return
+  end
+  float_guard_applied = true
+
+  local orig_open_win = vim.api.nvim_open_win
+  ---@diagnostic disable-next-line: duplicate-set-field
+  vim.api.nvim_open_win = function(buf, enter, config)
+    if type(config) ~= "table" or not config.relative or config.relative == "" or config.external == true then
+      return orig_open_win(buf, enter, config)
+    end
+
+    local cur_win = vim.api.nvim_get_current_win()
+    local cur_buf = vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_buf(cur_win) or 0
+    if
+      buf == 0
+      or buf == cur_buf
+      or cur_buf == 0
+      or not vim.api.nvim_buf_is_valid(cur_buf)
+      or vim.bo[cur_buf].buftype ~= "terminal"
+    then
+      return orig_open_win(buf, enter, config)
+    end
+
+    local info = vim.fn.getwininfo(cur_win)[1]
+    local cur_h = math.max(1, vim.api.nvim_win_get_height(cur_win) - (info and info.winbar or 0))
+    local cur_w = math.max(1, vim.api.nvim_win_get_width(cur_win) - (info and info.textoff or 0))
+    local req_h = type(config.height) == "number" and config.height or cur_h
+    local req_w = type(config.width) == "number" and config.width or cur_w
+    if req_h <= cur_h and req_w <= cur_w then
+      return orig_open_win(buf, enter, config)
+    end
+
+    local init_cfg = vim.tbl_extend("force", {}, config)
+    init_cfg.height = math.max(1, math.min(req_h, cur_h))
+    init_cfg.width = math.max(1, math.min(req_w, cur_w))
+    local win = orig_open_win(buf, enter, init_cfg)
+    if win and win ~= 0 and vim.api.nvim_win_is_valid(win) then
+      local resize_cfg = vim.tbl_extend("force", {}, config)
+      resize_cfg.noautocmd = nil
+      local ok = pcall(vim.api.nvim_win_set_config, win, resize_cfg)
+      if not ok then
+        pcall(vim.api.nvim_win_set_config, win, { width = req_w, height = req_h })
+      end
+    end
+    return win
+  end
+end
+
 ---Install Neovim 0.11+ compatibility shims for pinned third-party plugins.
----Idempotent and no-op on Neovim 0.10 (where the legacy APIs remain native).
+---Idempotent and no-op for 0.11-only shims on Neovim 0.10.
 function M.setup()
+  install_terminal_float_guard()
   if applied or vim.fn.has "nvim-0.11" ~= 1 then
     return
   end

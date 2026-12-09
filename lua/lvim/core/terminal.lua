@@ -30,6 +30,9 @@ local next_log_count = 200
 local lazygit_state = {
   term = nil,
   dir = nil,
+  origin_win = nil,
+  origin_buf = nil,
+  origin_was_term_insert = false,
 }
 
 M.invalidate_terminal_cache = function()
@@ -72,6 +75,8 @@ M.apply_terminal_win_opts = function(win, bufnr)
     wo.foldcolumn = "0"
     wo.list = false
     wo.wrap = false
+    wo.scrolloff = 0
+    wo.sidescrolloff = 0
   end)
   if not ok then
     pcall(vim.api.nvim_win_call, win, function()
@@ -81,6 +86,8 @@ M.apply_terminal_win_opts = function(win, bufnr)
       vim.opt_local.foldcolumn = "0"
       vim.opt_local.list = false
       vim.opt_local.wrap = false
+      vim.opt_local.scrolloff = 0
+      vim.opt_local.sidescrolloff = 0
     end)
   end
 end
@@ -910,13 +917,69 @@ local STOPINSERT_MODES = {
   R = true,
 }
 
-local function do_lazygit_toggle(use_root, precomputed_dir)
+local function restore_origin_terminal_insert(origin_win, origin_buf, should_insert)
+  if not should_insert or not origin_win or not origin_buf then
+    return
+  end
+  local function is_origin_active()
+    return vim.api.nvim_win_is_valid(origin_win)
+      and vim.api.nvim_buf_is_valid(origin_buf)
+      and vim.api.nvim_get_current_win() == origin_win
+      and vim.api.nvim_win_get_buf(origin_win) == origin_buf
+      and vim.bo[origin_buf].buftype == "terminal"
+  end
+  local function try_enter()
+    if is_origin_active() and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "t" then
+      vim.cmd "startinsert"
+      return true
+    end
+    return false
+  end
+  vim.schedule(function()
+    if not is_origin_active() then
+      return
+    end
+    if try_enter() then
+      return
+    end
+    -- Process exit (e.g. quitting lazygit with `q`) closes the float while still inside
+    -- terminal_enter(), so Neovim emits TermLeave on the underlying terminal ~1ms later.
+    -- Catch that immediate teardown with a short-lived one-shot autocmd and re-enter `t`.
+    local fired = false
+    local au_id
+    au_id = vim.api.nvim_create_autocmd("TermLeave", {
+      buffer = origin_buf,
+      once = true,
+      callback = function()
+        fired = true
+        vim.schedule(try_enter)
+      end,
+    })
+    vim.defer_fn(function()
+      if not fired and au_id then
+        pcall(vim.api.nvim_del_autocmd, au_id)
+      end
+    end, 200)
+  end)
+end
+
+local function do_lazygit_toggle(use_root, precomputed_dir, origin)
   if lazygit_state.term and lazygit_state.term:is_open() then
+    local owin = lazygit_state.origin_win
+    local obuf = lazygit_state.origin_buf
+    local should_insert = lazygit_state.origin_was_term_insert
+    lazygit_state.origin_win = nil
+    lazygit_state.origin_buf = nil
+    lazygit_state.origin_was_term_insert = false
     lazygit_state.term:toggle()
+    restore_origin_terminal_insert(owin, obuf, should_insert)
     return
   end
 
   local target_dir = precomputed_dir or M.resolve_git_root(use_root)
+  lazygit_state.origin_win = origin and origin.win or nil
+  lazygit_state.origin_buf = origin and origin.buf or nil
+  lazygit_state.origin_was_term_insert = origin and origin.was_term_insert or false
 
   if lazygit_state.term then
     local is_alive = lazygit_state.term.bufnr
@@ -954,8 +1017,14 @@ local function do_lazygit_toggle(use_root, precomputed_dir)
     direction = "float",
     float_opts = {
       border = "none",
-      width = 100000,
-      height = 100000,
+      width = function()
+        return vim.o.columns
+      end,
+      height = function()
+        return vim.o.lines
+      end,
+      row = 0,
+      col = 0,
       zindex = 200,
     },
     on_open = function(term)
@@ -963,8 +1032,15 @@ local function do_lazygit_toggle(use_root, precomputed_dir)
       ensure_terminal_insert(term)
     end,
     on_exit = function(_)
+      local owin = lazygit_state.origin_win
+      local obuf = lazygit_state.origin_buf
+      local should_insert = lazygit_state.origin_was_term_insert
       lazygit_state.term = nil
       lazygit_state.dir = nil
+      lazygit_state.origin_win = nil
+      lazygit_state.origin_buf = nil
+      lazygit_state.origin_was_term_insert = false
+      restore_origin_terminal_insert(owin, obuf, should_insert)
     end,
     count = 99,
   }
@@ -982,11 +1058,25 @@ M.lazygit_toggle = function(opts)
   end
 
   local use_root = opts and opts.use_root or false
-  local target_dir = not (lazygit_state.term and lazygit_state.term:is_open()) and M.resolve_git_root(use_root) or nil
+  local is_opening = not (lazygit_state.term and lazygit_state.term:is_open())
+  local target_dir = is_opening and M.resolve_git_root(use_root) or nil
+  local origin = nil
+  if is_opening then
+    local cur_win = vim.api.nvim_get_current_win()
+    local cur_buf = vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_buf(cur_win) or 0
+    origin = {
+      win = cur_win,
+      buf = cur_buf,
+      was_term_insert = cur_buf ~= 0
+        and vim.api.nvim_buf_is_valid(cur_buf)
+        and vim.bo[cur_buf].buftype == "terminal"
+        and vim.api.nvim_get_mode().mode:sub(1, 1) == "t",
+    }
+  end
   -- Let Neovim cleanly unwind terminal_enter()/insert mode before opening/closing the float;
   -- calling startinsert! inside an active terminal-mode callback leaves the new float stuck in nt.
   require("lvim.core.navigation").run_after_mode_exit(function()
-    do_lazygit_toggle(use_root, target_dir)
+    do_lazygit_toggle(use_root, target_dir, origin)
   end)
 end
 

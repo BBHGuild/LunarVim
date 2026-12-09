@@ -2871,7 +2871,7 @@ describe("fork core modules", function()
           end
         end)
 
-        -- Switching main window to restored terminal hides numbers/gutter
+        -- Switching main window to restored terminal hides numbers/gutter and zeroes scrolloff
         vim.cmd("silent buffer " .. tbuf)
         assert.is_false(vim.wo[win].number)
         assert.is_false(vim.wo[win].relativenumber)
@@ -2879,6 +2879,8 @@ describe("fork core modules", function()
         assert.equal("0", vim.wo[win].foldcolumn)
         assert.is_false(vim.wo[win].list)
         assert.is_false(vim.wo[win].wrap)
+        assert.equal(0, vim.wo[win].scrolloff)
+        assert.equal(0, vim.wo[win].sidescrolloff)
 
         -- Switching to a previously unseen file buffer preserves global file window options
         local b2 = track_buf(vim.fn.bufadd(f2))
@@ -3570,6 +3572,216 @@ vim.defer_fn(steps[1], 100)
       vim.fn.delete(script_file)
       assert.is_true(ok, tostring(err))
       assert.equal(0, res.code, "live terminal_enter() regression failed:\n" .. (res.stderr or "") .. (res.stdout or ""))
+    end)
+  end)
+
+  describe("floating window libvterm guard and LazyGit transition stability", function()
+    it("loads bufferline on VimEnter and uses exact dynamic full-screen float geometry for LazyGit", function()
+      local plugins = require "lvim.plugins"
+      local bufferline_spec = nil
+      for _, spec in ipairs(plugins) do
+        if type(spec) == "table" and spec[1] == "akinsho/bufferline.nvim" then
+          bufferline_spec = spec
+          break
+        end
+      end
+      assert.is_not_nil(bufferline_spec)
+      assert.equal("VimEnter", bufferline_spec.event)
+
+      local orig_executable = vim.fn.executable
+      local orig_toggleterm = package.loaded["toggleterm.terminal"]
+      local captured_spec = nil
+      local lg_buf = track_buf(vim.api.nvim_create_buf(false, true))
+
+      local ok, err = pcall(function()
+        vim.fn.executable = function(bin)
+          if bin == "lazygit" then
+            return 1
+          end
+          return orig_executable(bin)
+        end
+
+        package.loaded["toggleterm.terminal"] = {
+          get = function()
+            return nil
+          end,
+          Terminal = {
+            new = function(_, spec)
+              captured_spec = spec
+              return {
+                bufnr = lg_buf,
+                window = nil,
+                _open = false,
+                on_exit = spec.on_exit,
+                is_open = function(self)
+                  return self._open
+                end,
+                toggle = function(self)
+                  self._open = not self._open
+                end,
+                shutdown = function(self)
+                  self._open = false
+                end,
+              }
+            end,
+          },
+        }
+
+        terminal.lazygit_toggle { use_root = true }
+        assert.is_not_nil(captured_spec)
+        assert.equal("none", captured_spec.float_opts.border)
+        assert.equal(0, captured_spec.float_opts.row)
+        assert.equal(0, captured_spec.float_opts.col)
+        assert.is_function(captured_spec.float_opts.width)
+        assert.is_function(captured_spec.float_opts.height)
+        assert.equal(vim.o.columns, captured_spec.float_opts.width())
+        assert.equal(vim.o.lines, captured_spec.float_opts.height())
+
+        -- Clean up lazygit_state
+        terminal.lazygit_toggle { use_root = true }
+        if captured_spec.on_exit then
+          captured_spec.on_exit()
+        end
+      end)
+
+      vim.fn.executable = orig_executable
+      package.loaded["toggleterm.terminal"] = orig_toggleterm
+      assert.is_true(ok, tostring(err))
+    end)
+
+    it("prevents full-screen and wider floats from shifting underlying terminal libvterm cursor", function()
+      compat.setup()
+      local open_win_ref = vim.api.nvim_open_win
+      compat.setup()
+      assert.equal(open_win_ref, vim.api.nvim_open_win)
+
+      if vim.fn.executable "python3" ~= 1 then
+        return
+      end
+
+      local repo_root = vim.fn.getcwd()
+      local py_script = string.format(
+        [[
+import os, pty, select, subprocess, tempfile, time, fcntl, termios, struct, shutil
+
+tmp = tempfile.mkdtemp(prefix="lvim_compat_float_spec_")
+tui = os.path.join(tmp, "tui.py")
+with open(tui, "w") as f:
+    f.write('''#!/usr/bin/env python3
+import os, sys, fcntl, termios, struct
+r, c, _, _ = struct.unpack("HHHH", fcntl.ioctl(1, termios.TIOCGWINSZ, b"\\x00"*8))
+for i in range(1, 45):
+    sys.stdout.write(f"  * output line {i}\\r\\n")
+def draw(mode_str, text, status, first=False):
+    if not first:
+        sys.stdout.write("\\x1b[1A\\r")
+    sys.stdout.write("─" * c + "\\r\\n")
+    sys.stdout.write(f"> {text}\\x1b[K\\r\\n")
+    sys.stdout.write("─" * c + "\\r\\n")
+    sys.stdout.write(f"-- {mode_str} -- | {status}\\x1b[K")
+    sys.stdout.write(f"\\x1b[2A\\r\\x1b[{2 + len(text)}C")
+    sys.stdout.flush()
+draw("NORMAL", "", "t=0", first=True)
+old = termios.tcgetattr(0)
+try:
+    m = termios.tcgetattr(0)
+    m[3] &= ~(termios.ECHO | termios.ICANON)
+    termios.tcsetattr(0, termios.TCSANOW, m)
+    while True:
+        ch = os.read(0, 64)
+        if not ch: break
+        if ch == b"g":
+            draw("INSERT", "Great now ", "t=285", first=False)
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, old)
+''')
+os.chmod(tui, 0o755)
+
+def run_case(name, extra_setup):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+    out_log = os.path.join(tmp, f"{name}.log")
+    driver = os.path.join(tmp, f"{name}.lua")
+    with open(driver, "w") as f:
+        f.write(f'''
+package.path = %q .. "/lua/?.lua;" .. %q .. "/lua/?/init.lua;" .. package.path
+require("lvim.compat").setup()
+vim.o.laststatus = 3
+vim.o.showtabline = 2
+vim.o.showmode = false
+local out = io.open({out_log!r}, "w")
+vim.defer_fn(function()
+  {extra_setup}
+  local b = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_set_current_buf(b)
+  local w = vim.api.nvim_get_current_win()
+  vim.fn.jobstart({{ {tui!r} }}, {{ term = true }})
+  vim.cmd("startinsert")
+  vim.defer_fn(function()
+    local c0 = vim.api.nvim_win_get_cursor(w)
+    vim.cmd("stopinsert")
+    vim.defer_fn(function()
+      local fb = vim.api.nvim_create_buf(false, true)
+      local fw = vim.api.nvim_open_win(fb, true, {{
+        relative = "editor", width = 120, height = 30, row = 0, col = 0, border = "none", zindex = 200
+      }})
+      vim.defer_fn(function()
+        local fwh, fww = vim.api.nvim_win_get_height(fw), vim.api.nvim_win_get_width(fw)
+        vim.api.nvim_win_close(fw, true)
+        vim.defer_fn(function()
+          vim.cmd("startinsert")
+          vim.defer_fn(function()
+            local c1 = vim.api.nvim_win_get_cursor(w)
+            vim.api.nvim_input("g")
+            vim.defer_fn(function()
+              local bot = vim.api.nvim_buf_get_lines(b, -6, -1, false)
+              out:write(string.format("fw=%%dx%%d|c0=%%d,%%d|c1=%%d,%%d|b1=%%s|b3=%%s|b5=%%s\\n",
+                fwh, fww, c0[1], c0[2], c1[1], c1[2], bot[1] or "", bot[3] or "", bot[5] or ""))
+              out:close()
+              vim.cmd("qa!")
+            end, 150)
+          end, 120)
+        end, 120)
+      end, 120)
+    end, 120)
+  end, 300)
+end, 120)
+''')
+    env = os.environ.copy()
+    env["TERM"] = "xterm-256color"
+    p = subprocess.Popen([%q, "--clean", "-S", driver], cwd=tmp, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    t0 = time.time()
+    while p.poll() is None and time.time() - t0 < 8:
+        r, _, _ = select.select([master], [], [], 0.1)
+        if r:
+            try: os.read(master, 4096)
+            except OSError: break
+    if p.poll() is None: p.kill()
+    os.close(master)
+    res = open(out_log, errors="replace").read().strip() if os.path.exists(out_log) else ""
+    expected = "fw=30x120|c0=46,2|c1=46,2|b1=  * output line 44|b3=> Great now |b5=-- INSERT -- | t=285"
+    if res != expected:
+        raise AssertionError(f"{name}: expected {expected!r}, got {res!r}")
+
+try:
+    run_case("single_fullscreen", "")
+    run_case("vsplit_winbar_fullscreen", 'vim.cmd("vsplit"); vim.wo.winbar = " split "')
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+]],
+        repo_root,
+        repo_root,
+        vim.v.progpath
+      )
+
+      local res = vim
+        .system({ "python3", "-c", py_script }, {
+          text = true,
+          timeout = 15000,
+        })
+        :wait()
+      assert.equal(0, res.code, "float libvterm guard PTY test failed:\n" .. (res.stderr or "") .. (res.stdout or ""))
     end)
   end)
 end)

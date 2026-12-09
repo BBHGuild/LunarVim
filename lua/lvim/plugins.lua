@@ -250,7 +250,7 @@ local core_plugins = {
       require("lvim.core.bufferline").setup()
     end,
     branch = "main",
-    event = "User FileOpened",
+    event = "VimEnter",
     enabled = lvim.builtin.bufferline.active,
   },
 
