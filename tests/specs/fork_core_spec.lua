@@ -2834,12 +2834,16 @@ describe("fork core modules", function()
   end)
 
   describe("terminal window options on session restore", function()
-    it("hides line numbers and gutter for restored background terminals without clobbering file windows", function()
+    it("applies fixed-width absolute line numbers on regular terminals and hides numbers on floats without clobbering file windows", function()
       local orig_num = vim.go.number
       local orig_rnu = vim.go.relativenumber
+      local orig_nw = vim.go.numberwidth
       local orig_sc = vim.go.signcolumn
       local orig_fc = vim.go.foldcolumn
+      local orig_so = vim.go.scrolloff
       local orig_hide = lvim.builtin.terminal.hide_numbers
+      local orig_ln = lvim.builtin.terminal.line_numbers
+      local orig_tnw = lvim.builtin.terminal.numberwidth
       local tmp = vim.fn.tempname()
       vim.fn.mkdir(tmp, "p")
       local f1 = tmp .. "/README.md"
@@ -2850,15 +2854,20 @@ describe("fork core modules", function()
       local ok, err = pcall(function()
         vim.o.number = true
         vim.o.relativenumber = true
+        vim.o.numberwidth = 4
         vim.o.signcolumn = "yes"
         vim.o.foldcolumn = "1"
+        vim.o.scrolloff = 8
         lvim.builtin.terminal.hide_numbers = true
+        lvim.builtin.terminal.line_numbers = true
+        lvim.builtin.terminal.numberwidth = 6
 
         local win = vim.api.nvim_get_current_win()
         local b1 = track_buf(vim.fn.bufadd(f1))
         vim.bo[b1].buflisted = true
         vim.cmd("silent buffer " .. b1)
         assert.is_true(vim.wo[win].number)
+        assert.equal(4, vim.wo[win].numberwidth)
         assert.equal("yes", vim.wo[win].signcolumn)
 
         -- Spawn listed terminal in background via nvim_buf_call (same path as session.restore)
@@ -2871,10 +2880,12 @@ describe("fork core modules", function()
           end
         end)
 
-        -- Switching main window to restored terminal hides numbers/gutter and zeroes scrolloff
+        -- Switching main window to restored regular terminal enables fixed 6-col absolute numbers
+        -- while keeping signcolumn/foldcolumn/scrolloff clean
         vim.cmd("silent buffer " .. tbuf)
-        assert.is_false(vim.wo[win].number)
+        assert.is_true(vim.wo[win].number)
         assert.is_false(vim.wo[win].relativenumber)
+        assert.equal(6, vim.wo[win].numberwidth)
         assert.equal("no", vim.wo[win].signcolumn)
         assert.equal("0", vim.wo[win].foldcolumn)
         assert.is_false(vim.wo[win].list)
@@ -2888,19 +2899,40 @@ describe("fork core modules", function()
         vim.cmd("silent buffer " .. b2)
         assert.is_true(vim.wo[win].number)
         assert.is_true(vim.wo[win].relativenumber)
+        assert.equal(4, vim.wo[win].numberwidth)
         assert.equal("yes", vim.wo[win].signcolumn)
         assert.equal("1", vim.wo[win].foldcolumn)
+        assert.equal(8, vim.wo[win].scrolloff)
 
-        -- Opening the same terminal in a new split also hides numbers while leaving b1 intact
+        -- Opening the same terminal in a new split also applies fixed 6-col absolute numbers
         vim.cmd "vsplit"
         local win2 = vim.api.nvim_get_current_win()
         vim.api.nvim_win_set_buf(win2, tbuf)
-        assert.is_false(vim.wo[win2].number)
+        assert.is_true(vim.wo[win2].number)
+        assert.equal(6, vim.wo[win2].numberwidth)
         assert.equal("no", vim.wo[win2].signcolumn)
         vim.api.nvim_win_close(win2, true)
 
-        -- Respects hide_numbers = false opt-out
-        lvim.builtin.terminal.hide_numbers = false
+        -- Floating / toggleterm terminals stay numberless
+        local fbuf = track_buf(vim.api.nvim_create_buf(false, false))
+        local fwin = vim.api.nvim_open_win(fbuf, true, {
+          relative = "editor",
+          width = 30,
+          height = 6,
+          row = 1,
+          col = 1,
+        })
+        if vim.fn.has "nvim-0.11" == 1 then
+          vim.fn.jobstart({ "sh" }, { term = true, cwd = tmp })
+        else
+          vim.fn.termopen({ "sh" }, { cwd = tmp })
+        end
+        assert.is_false(vim.wo[fwin].number)
+        assert.is_false(vim.wo[fwin].relativenumber)
+        vim.api.nvim_win_close(fwin, true)
+
+        -- Respects line_numbers = false opt-out on regular terminals
+        lvim.builtin.terminal.line_numbers = false
         local tbuf2 = track_buf(vim.api.nvim_create_buf(true, false))
         vim.api.nvim_buf_call(tbuf2, function()
           if vim.fn.has "nvim-0.11" == 1 then
@@ -2911,14 +2943,18 @@ describe("fork core modules", function()
         end)
         vim.cmd("silent buffer " .. b1)
         vim.cmd("silent buffer " .. tbuf2)
-        assert.is_true(vim.wo[win].number)
+        assert.is_false(vim.wo[win].number)
       end)
 
       lvim.builtin.terminal.hide_numbers = orig_hide
+      lvim.builtin.terminal.line_numbers = orig_ln
+      lvim.builtin.terminal.numberwidth = orig_tnw
       vim.o.number = orig_num
       vim.o.relativenumber = orig_rnu
+      vim.o.numberwidth = orig_nw
       vim.o.signcolumn = orig_sc
       vim.o.foldcolumn = orig_fc
+      vim.o.scrolloff = orig_so
       vim.fn.delete(tmp, "rf")
       assert.is_true(ok, tostring(err))
     end)
@@ -3782,6 +3818,162 @@ finally:
         })
         :wait()
       assert.equal(0, res.code, "float libvterm guard PTY test failed:\n" .. (res.stderr or "") .. (res.stdout or ""))
+    end)
+
+    it("preserves Terminal-Normal view mode and scroll position across file, active-terminal, and float switches without SIGWINCH on 1000+ lines", function()
+      local repo_root = vim.fn.getcwd()
+      local script_file = vim.fn.tempname() .. ".lua"
+      local script = string.format(
+        [[
+package.path = %q .. "/lua/?.lua;" .. %q .. "/lua/?/init.lua;" .. package.path
+_G.lvim = { builtin = {} }
+local terminal = require "lvim.core.terminal"
+local navigation = require "lvim.core.navigation"
+terminal.config()
+navigation.setup_mru()
+
+vim.o.number = true
+vim.o.numberwidth = 4
+vim.o.signcolumn = "yes"
+vim.o.scrolloff = 8
+
+local failures = {}
+local function check(cond, msg)
+  if not cond then
+    failures[#failures + 1] = msg
+  end
+end
+
+local winch_file = vim.fn.tempname()
+local t1 = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_set_current_buf(t1)
+terminal.apply_terminal_win_opts(0, t1, { force_terminal = true })
+vim.fn.jobstart({
+  "bash",
+  "-c",
+  string.format("trap 'echo WINCH >> %%s' WINCH; seq 1 1200; exec cat", winch_file),
+}, { term = true })
+
+local t2 = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_set_current_buf(t2)
+terminal.apply_terminal_win_opts(0, t2, { force_terminal = true })
+vim.fn.jobstart({ "cat" }, { term = true })
+
+local f1 = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_buf_set_lines(f1, 0, -1, false, { "file line 1", "file line 2" })
+
+for idx, tb in ipairs { t1, t2, f1 } do
+  vim.keymap.set({ "n", "t" }, "<M-" .. idx .. ">", function()
+    navigation.focus_main_window()
+    vim.api.nvim_set_current_buf(tb)
+  end, { noremap = true, silent = true })
+end
+vim.keymap.set("t", "<C-n>", "<C-\\><C-n>", { noremap = true, silent = true })
+vim.keymap.set("n", "<C-n>", "<cmd>startinsert<CR>", { noremap = true, silent = true })
+
+vim.api.nvim_set_current_buf(t1)
+
+local steps = {}
+steps[1] = function()
+  check(vim.api.nvim_get_mode().mode == "t", "t1 should start in mode t, got " .. vim.api.nvim_get_mode().mode)
+  check(vim.wo.number == true and vim.wo.numberwidth == 6 and vim.wo.relativenumber == false, "t1 must have fixed 6-col absolute numbers")
+  check(vim.api.nvim_buf_line_count(t1) >= 1200, "t1 should accumulate 1200+ lines, got " .. vim.api.nvim_buf_line_count(t1))
+
+  -- Enter view mode via <C-n> and scroll near the top
+  vim.api.nvim_input "<C-n>"
+  vim.defer_fn(steps[2], 120)
+end
+steps[2] = function()
+  check(vim.api.nvim_get_mode().mode == "nt", "expected nt after <C-n>, got " .. vim.api.nvim_get_mode().mode)
+  check(terminal.is_terminal_view_mode(t1), "t1 should be marked in view mode")
+  vim.fn.winrestview { lnum = 25, col = 0, topline = 15 }
+
+  -- 1. Switch t1 (nt) -> file -> t1: must stay in nt at lnum=25, topline=15
+  vim.api.nvim_input "<M-3>"
+  vim.defer_fn(function()
+    check(vim.api.nvim_get_current_buf() == f1, "expected f1")
+    check(vim.wo.numberwidth == 4 and vim.wo.signcolumn == "yes", "file window options should stay intact")
+    vim.api.nvim_input "<M-1>"
+    vim.defer_fn(steps[3], 120)
+  end, 100)
+end
+steps[3] = function()
+  local v = vim.fn.winsaveview()
+  check(vim.api.nvim_get_mode().mode == "nt", "expected nt after file->t1, got " .. vim.api.nvim_get_mode().mode)
+  check(v.lnum == 25 and v.topline == 15, string.format("expected lnum=25,top=15 after file->t1, got %%d,%%d", v.lnum, v.topline))
+
+  -- 2. Switch t1 (nt) -> t2 (enters typing mode t!) -> type "You ok" -> switch BACK to t1!
+  vim.api.nvim_input "<M-2>"
+  vim.defer_fn(function()
+    check(vim.api.nvim_get_current_buf() == t2, "expected t2")
+    check(vim.api.nvim_get_mode().mode == "t", "expected t2 to enter t mode, got " .. vim.api.nvim_get_mode().mode)
+    vim.api.nvim_input "You ok"
+    vim.defer_fn(function()
+      vim.api.nvim_input "<M-1>"
+      vim.defer_fn(steps[4], 140)
+    end, 100)
+  end, 120)
+end
+steps[4] = function()
+  local v = vim.fn.winsaveview()
+  check(vim.api.nvim_get_current_buf() == t1, "expected t1 after t2->t1")
+  check(vim.api.nvim_get_mode().mode == "nt", "expected clean nt after t2(t)->t1(view), got " .. vim.api.nvim_get_mode().mode)
+  check(v.lnum == 25 and v.topline == 15, string.format("expected lnum=25,top=15 after t2(t)->t1, got %%d,%%d", v.lnum, v.topline))
+
+  -- Verify clean nt (pressing Y must not leak y$ to t1!) and t2 got verbatim "You ok"
+  vim.api.nvim_input "Y"
+  vim.defer_fn(function()
+    local t2_line = vim.api.nvim_buf_get_lines(t2, 0, 1, false)[1]
+    local t1_tail = vim.api.nvim_buf_get_lines(t1, -2, -1, false)[1] or ""
+    check(t2_line == "You ok", "expected verbatim 'You ok' in t2, got " .. vim.inspect(t2_line))
+    check(not t1_tail:find("y$", 1, true), "Y in nt leaked y$ into t1: " .. vim.inspect(t1_tail))
+
+    -- 3. Re-enter typing mode via <C-n> -> switch to file -> back to t1: must auto-resume t mode at bottom
+    vim.api.nvim_input "<C-n>"
+    vim.defer_fn(function()
+      check(vim.api.nvim_get_mode().mode == "t", "expected t after re-entering via <C-n>")
+      check(not terminal.is_terminal_view_mode(t1), "view mode should clear on TermEnter")
+      vim.api.nvim_input "<M-3>"
+      vim.defer_fn(function()
+        vim.api.nvim_input "<M-1>"
+        vim.defer_fn(steps[5], 120)
+      end, 100)
+    end, 100)
+  end, 100)
+end
+steps[5] = function()
+  check(vim.api.nvim_get_mode().mode == "t", "expected auto-resume t after leaving t1 in t mode, got " .. vim.api.nvim_get_mode().mode)
+  check(vim.fn.line "." >= 1200, "expected cursor at bottom after resuming t mode, got " .. vim.fn.line ".")
+  local winches = vim.fn.filereadable(winch_file) == 1 and vim.fn.readfile(winch_file) or {}
+  vim.fn.delete(winch_file)
+  check(#winches == 0, "expected zero SIGWINCH across 1200 lines & view-mode toggles, got " .. #winches)
+  if #failures > 0 then
+    io.stderr:write(table.concat(failures, "\n") .. "\n")
+    vim.cmd "cq!"
+  else
+    vim.cmd "qa!"
+  end
+end
+
+vim.defer_fn(steps[1], 300)
+]],
+        repo_root,
+        repo_root
+      )
+
+      vim.fn.writefile(vim.split(script, "\n", { plain = true }), script_file)
+      local res
+      local ok, err = pcall(function()
+        res = vim
+          .system({ vim.v.progpath, "--headless", "--clean", "-u", "NONE", "-S", script_file }, {
+            text = true,
+            timeout = 10000,
+          })
+          :wait()
+      end)
+      vim.fn.delete(script_file)
+      assert.is_true(ok, tostring(err))
+      assert.equal(0, res.code, "terminal view-mode scroll regression failed:\n" .. (res.stderr or "") .. (res.stdout or ""))
     end)
   end)
 end)

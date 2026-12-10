@@ -45,32 +45,68 @@ vim.api.nvim_create_autocmd({ "TermOpen", "TermClose", "BufDelete", "BufWipeout"
   callback = M.invalidate_terminal_cache,
 })
 
----Apply clean buffer-scoped window-local options (no line numbers or gutter) to a terminal window.
----Uses `vim.wo[win][0]` (local scope) so switching the same window back to a file buffer preserves
----its global/file line numbers and signcolumn.
+local DEFAULT_TERMINAL_NUMBERWIDTH = 6
+
+local function is_regular_terminal(win, bufnr, force_terminal)
+  if not vim.api.nvim_win_is_valid(win) or not vim.api.nvim_buf_is_valid(bufnr) then
+    return false
+  end
+  if not force_terminal and vim.bo[bufnr].buftype ~= "terminal" then
+    return false
+  end
+  if vim.bo[bufnr].filetype == "toggleterm" then
+    return false
+  end
+  if vim.api.nvim_win_get_config(win).relative ~= "" then
+    return false
+  end
+  return true
+end
+
+---Apply clean buffer-scoped window-local options to a terminal window.
+---Regular listed terminals get fixed-width absolute line numbers (default width 6,
+---covering Neovim's scrollback without column-width SIGWINCH) while toggleterm/floating
+---terminals (e.g. LazyGit) remain numberless. Uses `vim.wo[win][0]` (local scope) so
+---switching the same window back to a file buffer preserves its file options.
 ---@param win? integer
 ---@param bufnr? integer
-M.apply_terminal_win_opts = function(win, bufnr)
+---@param opts? { force_terminal?: boolean }
+M.apply_terminal_win_opts = function(win, bufnr, opts)
   win = (win and win ~= 0) and win or vim.api.nvim_get_current_win()
   if not vim.api.nvim_win_is_valid(win) then
     return
   end
   bufnr = (bufnr and bufnr ~= 0) and bufnr or vim.api.nvim_win_get_buf(win)
-  if not vim.api.nvim_buf_is_valid(bufnr) or vim.bo[bufnr].buftype ~= "terminal" then
+  local force_terminal = opts and opts.force_terminal == true
+  if not vim.api.nvim_buf_is_valid(bufnr) or (not force_terminal and vim.bo[bufnr].buftype ~= "terminal") then
     return
   end
   if vim.api.nvim_win_get_buf(win) ~= bufnr then
     return
   end
-  local cfg = lvim and lvim.builtin and lvim.builtin.terminal
-  if cfg and cfg.hide_numbers == false then
-    return
+
+  local cfg = (lvim and lvim.builtin and lvim.builtin.terminal) or {}
+  local regular = is_regular_terminal(win, bufnr, force_terminal)
+  local show_numbers
+  if regular then
+    show_numbers = cfg.line_numbers ~= false
+  else
+    if cfg.hide_numbers == false then
+      return
+    end
+    show_numbers = false
   end
+  local num_width = (type(cfg.numberwidth) == "number" and cfg.numberwidth >= 1)
+      and math.floor(cfg.numberwidth)
+    or DEFAULT_TERMINAL_NUMBERWIDTH
 
   local ok = pcall(function()
     local wo = vim.wo[win][0]
-    wo.number = false
+    wo.number = show_numbers
     wo.relativenumber = false
+    if show_numbers then
+      wo.numberwidth = num_width
+    end
     wo.signcolumn = "no"
     wo.foldcolumn = "0"
     wo.list = false
@@ -80,8 +116,11 @@ M.apply_terminal_win_opts = function(win, bufnr)
   end)
   if not ok then
     pcall(vim.api.nvim_win_call, win, function()
-      vim.opt_local.number = false
+      vim.opt_local.number = show_numbers
       vim.opt_local.relativenumber = false
+      if show_numbers then
+        vim.opt_local.numberwidth = num_width
+      end
       vim.opt_local.signcolumn = "no"
       vim.opt_local.foldcolumn = "0"
       vim.opt_local.list = false
@@ -103,6 +142,179 @@ vim.api.nvim_create_autocmd({ "TermOpen", "BufWinEnter" }, {
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
       M.apply_terminal_win_opts(win, buf)
     end
+  end,
+})
+
+local terminal_view_state = {}
+local just_left_term_mode = {}
+local restoring_term_view = {}
+
+local function clear_view_state(bufnr)
+  if bufnr == nil then
+    return
+  end
+  terminal_view_state[bufnr] = nil
+  just_left_term_mode[bufnr] = nil
+  restoring_term_view[bufnr] = nil
+end
+
+---Return true when a terminal buffer was explicitly left in Terminal-Normal (view) mode.
+---@param bufnr? integer
+---@return boolean
+M.is_terminal_view_mode = function(bufnr)
+  bufnr = (bufnr and bufnr ~= 0) and bufnr or vim.api.nvim_get_current_buf()
+  local st = terminal_view_state[bufnr]
+  return st ~= nil and st.view_mode == true
+end
+
+---Return the saved window view table for a terminal buffer in view mode, if any.
+---@param bufnr? integer
+---@return table?
+M.get_terminal_saved_view = function(bufnr)
+  bufnr = (bufnr and bufnr ~= 0) and bufnr or vim.api.nvim_get_current_buf()
+  local st = terminal_view_state[bufnr]
+  return st and st.view or nil
+end
+
+local function is_preserve_view_enabled()
+  local cfg = lvim and lvim.builtin and lvim.builtin.terminal
+  return not (cfg and cfg.preserve_view_mode == false)
+end
+
+local function is_auto_insert_enabled()
+  local cfg = lvim and lvim.builtin and lvim.builtin.terminal
+  return not (cfg and cfg.auto_insert == false)
+end
+
+local view_mode_augroup = vim.api.nvim_create_augroup("LvimTerminalViewMode", { clear = true })
+
+vim.api.nvim_create_autocmd("TermEnter", {
+  group = view_mode_augroup,
+  callback = function(args)
+    local buf = args.buf
+    if restoring_term_view[buf] then
+      return
+    end
+    local win = vim.api.nvim_get_current_win()
+    if is_regular_terminal(win, buf) then
+      terminal_view_state[buf] = {
+        has_been_active = true,
+        view_mode = false,
+        view = nil,
+      }
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd("TermLeave", {
+  group = view_mode_augroup,
+  callback = function(args)
+    local buf = args.buf
+    if restoring_term_view[buf] then
+      return
+    end
+    just_left_term_mode[buf] = true
+    vim.schedule(function()
+      just_left_term_mode[buf] = nil
+      if not is_preserve_view_enabled() then
+        return
+      end
+      local win = vim.api.nvim_get_current_win()
+      if
+        is_regular_terminal(win, buf)
+        and vim.api.nvim_win_get_buf(win) == buf
+        and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "t"
+      then
+        local st = terminal_view_state[buf] or {}
+        st.has_been_active = true
+        st.view_mode = true
+        st.view = vim.fn.winsaveview()
+        terminal_view_state[buf] = st
+      end
+    end)
+  end,
+})
+
+vim.api.nvim_create_autocmd({ "BufLeave", "WinLeave" }, {
+  group = view_mode_augroup,
+  callback = function(args)
+    if not is_preserve_view_enabled() then
+      return
+    end
+    local buf = args.buf
+    local win = vim.api.nvim_get_current_win()
+    if not is_regular_terminal(win, buf) or vim.api.nvim_win_get_buf(win) ~= buf then
+      return
+    end
+    local st = terminal_view_state[buf] or {}
+    local mode = vim.api.nvim_get_mode().mode
+    if mode:sub(1, 1) == "t" or just_left_term_mode[buf] then
+      st.view_mode = false
+      st.view = nil
+      terminal_view_state[buf] = st
+    elseif st.view_mode or st.has_been_active or vim.fn.line "w$" < vim.api.nvim_buf_line_count(buf) then
+      st.view_mode = true
+      st.view = vim.fn.winsaveview()
+      terminal_view_state[buf] = st
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd("BufEnter", {
+  group = view_mode_augroup,
+  callback = function(args)
+    local buf = args.buf
+    local win = vim.api.nvim_get_current_win()
+    if not is_regular_terminal(win, buf) then
+      return
+    end
+
+    local st = terminal_view_state[buf]
+    if is_preserve_view_enabled() and st and st.view_mode then
+      local saved = st.view
+      if vim.api.nvim_get_mode().mode:sub(1, 1) == "t" then
+        restoring_term_view[buf] = true
+        vim.cmd "stopinsert"
+      end
+      vim.schedule(function()
+        restoring_term_view[buf] = nil
+        if vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_win_get_buf(win) == buf then
+          if vim.api.nvim_get_mode().mode:sub(1, 1) == "t" then
+            vim.cmd "stopinsert"
+          end
+          if saved then
+            vim.api.nvim_win_call(win, function()
+              pcall(vim.fn.winrestview, saved)
+            end)
+          end
+        end
+      end)
+      return
+    end
+
+    if is_auto_insert_enabled() then
+      vim.schedule(function()
+        local cur_st = terminal_view_state[buf]
+        if
+          vim.api.nvim_win_is_valid(win)
+          and vim.api.nvim_buf_is_valid(buf)
+          and vim.api.nvim_get_current_win() == win
+          and vim.api.nvim_win_get_buf(win) == buf
+          and is_regular_terminal(win, buf)
+          and not (is_preserve_view_enabled() and cur_st and cur_st.view_mode)
+          and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "t"
+        then
+          vim.cmd "startinsert"
+        end
+      end)
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout", "TermClose" }, {
+  group = view_mode_augroup,
+  callback = function(args)
+    clear_view_state(args.buf)
   end,
 })
 
@@ -479,7 +691,11 @@ M.config = function()
     -- size can be a number or function which is passed the current terminal
     size = 20,
     open_mapping = [[<c-\>]],
-    hide_numbers = true, -- hide the number column in toggleterm buffers
+    hide_numbers = true, -- hide the number column in toggleterm/floating buffers
+    line_numbers = true, -- show fixed-width absolute line numbers in regular listed terminal buffers
+    numberwidth = DEFAULT_TERMINAL_NUMBERWIDTH, -- fixed gutter width (covers scrollback without SIGWINCH)
+    preserve_view_mode = true, -- preserve Terminal-Normal (nt) view mode and scroll position across buffer switches
+    auto_insert = true, -- auto-enter Terminal mode (t) when switching to a terminal not left in view mode
     shade_filetypes = {},
     shade_terminals = true,
     shading_factor = 2, -- the degree by which to darken to terminal colour, default: 1 for dark backgrounds, 3 for light
@@ -1149,6 +1365,9 @@ local function do_open_terminal_buffer(target_dir)
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_create_buf(true, false)
   vim.api.nvim_win_set_buf(win, buf)
+  -- Pre-apply fixed terminal gutter options before spawning the PTY so the child
+  -- starts at its exact steady-state column width with zero initial SIGWINCH.
+  M.apply_terminal_win_opts(win, buf, { force_terminal = true })
 
   local cmd = resolve_shell_cmd()
   local ok, job_id
